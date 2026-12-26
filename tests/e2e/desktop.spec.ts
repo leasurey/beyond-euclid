@@ -17,7 +17,7 @@ import {
   watchErrors,
 } from './helpers';
 
-const SHOTS = 'bohr/qa/e2e';
+const SHOTS = process.env.E2E_SHOTS ?? 'bohr/qa/e2e';
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const AREAS = [
@@ -164,19 +164,37 @@ test.describe('01 THE EXPANDING — H³', () => {
 });
 
 test.describe('02 THE RETURN — S³', () => {
-  test('walking the great circle: 2π excursion returns to the start and records the closed-geodesic discovery', async ({ page }) => {
+  test('walking the great circle by hand: one full turn (2π) returns to the start and records the closed-geodesic discovery', async ({ page }) => {
     const errors = watchErrors(page);
     await boot(page);
     await goto(page, 'return');
     const p0 = await pose(page);
     expect(p0.travel).toBe(0);
     expect(p0.toSpawn).toBeCloseTo(0, 9);
-    await tp(page, 2 * Math.PI, 0);
-    await page.waitForTimeout(500);
+    // A teleport is NOT a closed geodesic walk: the validator needs the integrated path,
+    // so the loop is walked here with real key input (forward + run).
+    await page.keyboard.down('ShiftLeft');
+    await page.keyboard.down('KeyW');
+    const handle = await page.waitForFunction(
+      () => {
+        const p = window.__beyondEuclid!.pose();
+        return p.loop === 1 ? p : null;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    const atDetection = (await handle.jsonValue()) as { travel: number; toSpawn: number; loop: number };
+    await page.keyboard.up('KeyW');
+    await page.keyboard.up('ShiftLeft');
+    await page.waitForTimeout(300);
     const p1 = await pose(page);
-    expect(p1.travel).toBeCloseTo(2 * Math.PI, 2);
-    expect(p1.toSpawn).toBeLessThan(0.05); // back where we started
+    // at the moment of detection the walker is back at the start (≤ 0.15 rad tolerance) after one full turn
+    expect(atDetection.travel).toBeGreaterThan(2 * Math.PI - 0.5);
+    expect(atDetection.travel).toBeLessThan(2 * Math.PI + 0.5);
+    expect(atDetection.toSpawn).toBeLessThan(0.2);
+    // afterwards (key release + inertia) the walker keeps moving past the start; the record stays
     expect(p1.loop).toBeGreaterThanOrEqual(1);
+    expect(p1.travel).toBeGreaterThan(atDetection.travel);
     const log = await logOf(page);
     expect(log.discoveries['return-loop']).toBeTruthy();
     expect(errors).toEqual([]);

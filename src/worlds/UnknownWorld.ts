@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Interactable, PlayerPose } from '../game/types';
 import { EuclideanSpace } from '../geometry/EuclideanSpace';
 import { HyperbolicSpace } from '../geometry/HyperbolicSpace';
 import { SphericalSpace } from '../geometry/SphericalSpace';
@@ -41,6 +42,43 @@ export class UnknownWorld implements World {
   private slider: HTMLInputElement | null = null;
   private out: HTMLOutputElement | null = null;
   private ring: THREE.Mesh | null = null;
+
+  /** 06 research tasks that use the curvature bench console (see Expedition `coreStages`). */
+  readonly interactables: Interactable[] = [
+    {
+      id: 'core-console',
+      radius: 3.0,
+      distance: () => Math.hypot(this.pos.x, this.pos.z),
+      enabled: () => this.host.taskId === 'core-bench' || this.host.taskId === 'core-ignite',
+      prompt: () => {
+        const r = this.results;
+        const readout = `L = ${this.L.toFixed(2)} · S³ ${r.s.toFixed(1)}° / H³ ${r.h.toFixed(1)}°`;
+        return this.host.taskId === 'core-ignite' ? `启动几何核心 · ${readout}` : `记录曲率三角 · ${readout}`;
+      },
+      onInteract: () => {
+        const task = this.host.taskId;
+        if (task !== 'core-bench' && task !== 'core-ignite') return;
+        this.compute(); // measure right now, not on the 20-frame refresh
+        const r = this.results;
+        const payload = {
+          L: Number(this.L.toFixed(2)),
+          sumE: Number(r.e.toFixed(3)),
+          sumS: Number(r.s.toFixed(3)),
+          sumH: Number(r.h.toFixed(3)),
+        };
+        this.host.submit({ type: task, ...payload });
+      },
+    },
+    {
+      id: 'gate',
+      radius: 3.6,
+      distance: () => Math.hypot(this.pos.x, this.pos.z - 8.2),
+      prompt: () => (this.host.isCursorMode() ? '点击画面重新锁定视角 · 或按 C' : '返回枢纽 · THE NEXUS'),
+      onInteract: () => {
+        if (!this.host.isCursorMode()) this.host.gotoArea('nexus');
+      },
+    },
+  ];
 
   constructor(private readonly host: WorldHost) {
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / Math.max(1, window.innerHeight), 0.06, 70);
@@ -219,7 +257,7 @@ export class UnknownWorld implements World {
     this.host.discover('unknown-enter', '06 · 未知之境：已进入实验区（曲率三角形实时对照，实验性）');
   }
 
-  update(dt: number, input: InputSnapshot, look: LookDelta, actions: Actions, time: number): FrameOutput {
+  update(dt: number, input: InputSnapshot, look: LookDelta, _actions: Actions, time: number): FrameOutput {
     const cursor = this.host.isCursorMode();
     if (this.host.wasPressed('KeyC')) this.host.toggleCursor();
     if (!cursor) {
@@ -267,13 +305,8 @@ export class UnknownWorld implements World {
     this.camera.position.set(this.pos.x, EYE + bob, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
 
-    const dRet = Math.hypot(this.pos.x - 0, this.pos.z - 8.2);
-    if (dRet < 3.6) {
-      this.promptText = cursor ? '点击画面重新锁定视角 · 或按 C' : '返回枢纽 · THE NEXUS';
-      if (actions.interact && !cursor) this.host.gotoArea('nexus');
-    } else {
-      this.promptText = null;
-    }
+    // the return gate and the core console are Interactables (App routes E through them)
+    this.promptText = null;
 
     const r = this.results;
     const observation: ObservationData = {
@@ -298,6 +331,23 @@ export class UnknownWorld implements World {
       target: null,
     };
     return { observation, prompt: this.promptText };
+  }
+
+  capturePose(): PlayerPose {
+    return { position: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, extra: { length: this.L } };
+  }
+
+  restorePose(pose: PlayerPose): void {
+    if (pose.position[1] !== EYE) return;
+    this.pos.fromArray(pose.position);
+    this.yaw = pose.yaw;
+    this.pitch = pose.pitch;
+    if (typeof pose.extra?.length === 'number') {
+      this.L = clamp(pose.extra.length, 0.3, 2.6);
+      if (this.slider) this.slider.value = String(this.L);
+      if (this.out) this.out.textContent = this.L.toFixed(2);
+      this.compute();
+    }
   }
 
   debugPose(): Record<string, number | string> {

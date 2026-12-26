@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import type { Interactable, PlayerPose } from '../game/types';
 import { disposeScene } from '../core/dispose';
 import { makeFloorTexture, makeLabelTexture } from '../core/textures';
 import type { Actions, AreaId, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
 import { AREAS, AREA_ORDER } from './areas';
+import { NexusResearch, researchSign } from './NexusResearch';
 import type { World, WorldHost } from './World';
 
 interface Gate {
@@ -11,6 +13,7 @@ interface Gate {
   stripMat: THREE.MeshBasicMaterial;
   shimmerMat: THREE.MeshBasicMaterial;
   pulses: THREE.Mesh[];
+  lock?: THREE.Mesh;
 }
 
 const HALL_RADIUS = 57;
@@ -34,8 +37,9 @@ export class NexusWorld implements World {
   private stepDist = 0;
   private ringPivot = new THREE.Group();
   private stars: THREE.Points | null = null;
-  private promptText: string | null = null;
+  readonly interactables: Interactable[] = [];
   private nearGate: Gate | null = null;
+  private research?: NexusResearch;
   private ringGlow = 0;
 
   constructor(private readonly host: WorldHost) {
@@ -69,6 +73,21 @@ export class NexusWorld implements World {
     plinth.castShadow = true;
     plinth.receiveShadow = true;
     scene.add(plinth);
+    const terminal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.74),
+      new THREE.MeshBasicMaterial({ color: 0xffce89, wireframe: true, toneMapped: false }),
+    );
+    terminal.position.y = 1.95;
+    scene.add(terminal);
+    if (this.host.campaign) this.research = new NexusResearch(scene, this.host, this.pos, this.interactables);
+    this.interactables.push({
+      id: 'terminal', radius: 7.2, distance: () => Math.hypot(this.pos.x, this.pos.z),
+      prompt: () => this.host.taskId === 'sync' ? '启动研究终端' : this.host.taskId === 'report' ? '提交双曲测距报告' : '查阅研究档案',
+      onInteract: () => {
+        if (this.host.taskId === 'sync' || this.host.taskId === 'report') this.host.submit({ type: 'terminal' });
+        else this.host.openLog();
+      },
+    });
 
     const haloMat = new THREE.MeshStandardMaterial({
       color: 0x2a2d35,
@@ -122,6 +141,7 @@ export class NexusWorld implements World {
     const walkGeo = new THREE.BoxGeometry(1.5, 0.035, 18.4);
     const walkMat = new THREE.MeshStandardMaterial({ color: 0xa7adb9, roughness: 0.8, metalness: 0.18 });
 
+    const lockSign = this.host.campaign ? researchSign('锁 定    /    LOCKED', 4.35) : undefined;
     for (let k = 0; k < AREA_ORDER.length; k++) {
       const areaId = AREA_ORDER[k];
       const info = AREAS[areaId];
@@ -213,7 +233,25 @@ export class NexusWorld implements World {
         pulses.push(pulse);
       }
 
-      this.gates.push({ area: areaId, pos: gpos, stripMat, shimmerMat, pulses });
+      const lock = lockSign?.clone();
+      if (lock) {
+        lock.position.set(0, 1.9, 0.1);
+        group.add(lock);
+      }
+      this.gates.push({ area: areaId, pos: gpos, stripMat, shimmerMat, pulses, lock });
+      this.interactables.push({
+        id: areaId, radius: 7.2, distance: () => Math.hypot(gpos.x - this.pos.x, gpos.z - this.pos.z),
+        prompt: () => {
+          const reason = this.research && this.host.lockReason(areaId);
+          if (reason) return `锁定 · ${info.index} ${info.cn} · ${reason}`;
+          return `${this.host.isVisited(areaId) ? '重访' : '进入'} ${info.index} · ${info.name} ${info.cn} — ${info.tagline}`;
+        },
+        onInteract: () => {
+          const reason = this.research && this.host.lockReason(areaId);
+          if (reason) this.host.toast(reason);
+          else this.host.gotoArea(areaId);
+        },
+      });
     }
 
     progress(0.72, '点亮穹顶…');
@@ -264,7 +302,7 @@ export class NexusWorld implements World {
     /* nothing dynamic to reset */
   }
 
-  update(dt: number, input: InputSnapshot, look: LookDelta, actions: Actions, time: number): FrameOutput {
+  update(dt: number, input: InputSnapshot, look: LookDelta, _actions: Actions, time: number): FrameOutput {
     this.yaw -= look.dx * 1.15;
     this.pitch -= look.dy * 1.05;
     this.pitch = Math.max(-1.15, Math.min(1.2, this.pitch));
@@ -280,6 +318,7 @@ export class NexusWorld implements World {
     const k = 1 - Math.exp(-dt * 9);
     this.vel.lerp(wish, k);
     this.pos.addScaledVector(this.vel, dt);
+    this.research?.update(this.pos, dt);
 
     // collisions: circular hall boundary + central plinth
     const r = Math.hypot(this.pos.x, this.pos.z);
@@ -322,6 +361,14 @@ export class NexusWorld implements World {
         nearestRec = d;
         nearest = g;
       }
+      const locked = !!g.lock && !!this.host.lockReason(g.area);
+      if (g.lock) g.lock.visible = locked;
+      if (locked) {
+        g.shimmerMat.opacity = 0;
+        g.stripMat.color.setHex(0x434954);
+        for (const pulse of g.pulses) pulse.visible = false;
+        continue;
+      }
       const visited = this.host.isVisited(g.area);
       g.shimmerMat.opacity = visited ? 0.085 : 0.035 + 0.015 * Math.sin(time * 1.3 + g.pos.x);
       const col = new THREE.Color(AREAS[g.area].accent);
@@ -330,19 +377,12 @@ export class NexusWorld implements World {
       for (let i = 0; i < g.pulses.length; i++) {
         const a = (time * 0.22 + i / g.pulses.length + g.pos.x * 0.01) % 1;
         const p = g.pulses[i];
+        p.visible = true;
         p.position.y = 7.3 - a * 6.8;
         (p.material as THREE.MeshBasicMaterial).opacity = 0.5 * Math.sin(a * Math.PI);
       }
     }
     this.nearGate = nearest && nearestRec < 7.2 ? nearest : null;
-    if (this.nearGate) {
-      const gi = AREAS[this.nearGate.area];
-      const status = this.host.isVisited(this.nearGate.area) ? '重访' : '进入';
-      this.promptText = `${status} ${gi.index} · ${gi.name} ${gi.cn} — ${gi.tagline}`;
-      if (actions.interact) this.host.gotoArea(this.nearGate.area);
-    } else {
-      this.promptText = null;
-    }
 
     // discovery: central halo
     const rc = Math.hypot(this.pos.x, this.pos.z);
@@ -375,7 +415,19 @@ export class NexusWorld implements World {
         : null,
     };
 
-    return { observation, prompt: this.promptText };
+    return { observation, prompt: null };
+  }
+
+  capturePose(): PlayerPose {
+    return { position: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch };
+  }
+
+  restorePose(pose: PlayerPose): void {
+    const [east, height, south] = pose.position;
+    if (height !== EYE || Math.hypot(east, south) > HALL_RADIUS + 0.01) return;
+    this.pos.set(east, EYE, south);
+    this.yaw = pose.yaw;
+    this.pitch = pose.pitch;
   }
 
   debugPose(): Record<string, number | string> {

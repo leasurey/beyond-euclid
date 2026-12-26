@@ -1,8 +1,17 @@
 import type * as THREE from 'three';
+import type { Interactable, PlayerPose, PuzzleEvent } from '../game/types';
 import type { Actions, AreaId, AreaInfo, FrameOutput, InputSnapshot, LookDelta } from '../core/types';
 
 /** Services the application exposes to a world. */
 export interface WorldHost {
+  readonly campaign: boolean;
+  readonly touch: boolean;
+  readonly signals: number;
+  sideProgress(id: string): number;
+  lockReason(area: AreaId): string | null;
+  readonly taskId: string | undefined;
+  submit(event: PuzzleEvent): void;
+  openLog(): void;
   toast(text: string, kind?: 'info' | 'discovery'): void;
   /** Record a discovery (toast + log entry if new). */
   discover(id: string, title: string): void;
@@ -29,6 +38,9 @@ export interface WorldHost {
 }
 
 export interface World {
+  readonly interactables?: readonly Interactable[];
+  capturePose(): PlayerPose;
+  restorePose(pose: PlayerPose): void;
   readonly info: AreaInfo;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;

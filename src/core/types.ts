@@ -57,11 +57,18 @@ export interface InputSnapshot {
 
 export interface Actions {
   interact: boolean;
+  signal?: number;
+  orient?: boolean;
 }
+
+export type SurveyDisplay =
+  | { kind: 'signals'; lengths: number[]; chart: number[]; activated: number; rejected: boolean }
+  | { kind: 'guide'; target: string; direction: string };
 
 export interface FrameOutput {
   observation: ObservationData;
   prompt: string | null;
+  survey?: SurveyDisplay;
 }
 
 export interface FrameStats {

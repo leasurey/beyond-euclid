@@ -1,0 +1,183 @@
+import { expect, test, type Page } from '@playwright/test';
+import { boot, goto, hold, look, pose, setSlider, st, tap, tp, waitArea, watchErrors } from './helpers';
+import { LEGACY_LOG_KEY, SAVE_KEY } from '../../src/game/SaveManager';
+
+async function resume(page: Page, area: string): Promise<void> {
+  await page.reload();
+  await page.click('#btn-continue');
+  await waitArea(page, area);
+}
+
+test('research menu: walk, request hints, activate the terminal, save and resume in place', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await expect(page.locator('#btn-continue')).toBeHidden();
+  await page.click('#entry-settings');
+  await page.click('#mute-btn');
+  await setSlider(page, '#sens', 1.5);
+  await page.click('#settings-close');
+  await page.click('#entry-log');
+  await expect(page.locator('#record-tabs button')).toHaveCount(6);
+  await page.keyboard.press('Escape');
+  await page.click('#btn-start');
+  await waitArea(page, 'nexus');
+  await expect(page.locator('#objective')).toContainText('启动研究终端');
+  await page.keyboard.down('w');
+  try {
+    await page.waitForFunction(() => window.__beyondEuclid!.state().prompt?.includes('启动研究终端'), null, { timeout: 25000 });
+  } finally {
+    await page.keyboard.up('w');
+  }
+  await tap(page, 'KeyE');
+  await expect(page.locator('#objective')).toContainText('01');
+  await hold(page, ['a'], 360);
+  await look(page, 0.48, -0.21);
+  await page.click('#btn-pause');
+  const before = await pose(page);
+  await page.click('#pause-hint');
+  await expect(page.locator('#task-hints p')).toHaveCount(1);
+  await page.click('#pause-save');
+  await expect(page.locator('#save-status')).toHaveText('已保存到本机');
+  await page.click('#pause-menu');
+  await expect(page.locator('#btn-continue')).toBeVisible();
+  expect((await st(page)).started).toBe(false);
+  await page.click('#btn-continue');
+  await waitArea(page, 'nexus');
+  expect(await pose(page)).toMatchObject({ x: before.x, z: before.z, yaw: before.yaw, pitch: before.pitch });
+  await resume(page, 'nexus');
+  expect((await st(page)).task).toBe('sample');
+  await page.click('#btn-pause');
+  await expect(page.locator('#task-hints p')).toHaveCount(1);
+  await expect(page.locator('#mute-btn')).toHaveText('声音：静音');
+  await expect(page.locator('#sens')).toHaveValue('1.5');
+  await page.click('#pause-menu');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.click('#btn-start');
+  await expect(page.locator('#btn-continue')).toBeVisible();
+  await page.click('#entry-settings');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.click('#reset-btn');
+  await page.reload();
+  await expect(page.locator('#btn-continue')).toBeHidden();
+  expect(await page.evaluate((key) => localStorage.getItem(key), SAVE_KEY)).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test('hyperbolic survey uses measured midpoint and gaze, survives reload and files a report', async ({ page }) => {
+  const errors = watchErrors(page);
+  await boot(page);
+  await tp(page, 0, 5);
+  await tap(page, 'KeyE');
+  await tp(page, 0, -28);
+  await tap(page, 'KeyE');
+  await waitArea(page, 'expanding');
+  await tp(page, 1.95);
+  await tap(page, 'KeyE');
+  await expect.poll(async () => (await st(page)).task).toBe('relay');
+  await tp(page, -0.975, 0.3);
+  await tap(page, 'KeyE');
+  expect((await st(page)).task).toBe('relay');
+  await expect(page.locator('#prompt-text')).toContainText('偏离连线');
+  await tp(page, 0, -0.3);
+  await expect(page.locator('#prompt-text')).toContainText('已对齐');
+  const before = await pose(page);
+  await resume(page, 'expanding');
+  const after = await pose(page);
+  for (const field of ['x0', 'x1', 'x2', 'x3', 'travel', 'fOrth', 'anchorDist']) expect(after[field]).toBeCloseTo(before[field], 6);
+  await tap(page, 'KeyE');
+  await expect.poll(async () => (await st(page)).task).toBe('range');
+  await tp(page, 2.025);
+  await tap(page, 'KeyE');
+  expect((await st(page)).task).toBe('range');
+  await look(page, Math.PI);
+  await expect(page.locator('#prompt-text')).toContainText('已瞄准');
+  await tap(page, 'KeyE');
+  await expect.poll(async () => (await st(page)).task).toBe('report');
+  await page.click('#btn-pause');
+  await page.click('#pause-nexus');
+  await waitArea(page, 'nexus');
+  await tp(page, 0, 5);
+  await tap(page, 'KeyE');
+  await resume(page, 'nexus');
+  expect((await st(page)).task).toBe('complete');
+  await tap(page, 'KeyE');
+  await page.click('button[data-category="experiment"]');
+  await expect(page.locator('#record-list')).toContainText('双曲测距报告');
+  await page.click('button[data-category="puzzle"]');
+  await expect(page.locator('#record-list .log-disc')).toHaveCount(5);
+  expect(errors).toEqual([]);
+});
+
+test('an unsupported save is preserved and a legacy log can migrate without starting a new run', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate((key) => localStorage.setItem(key, '{"version":17}'), SAVE_KEY);
+  await page.reload();
+  await expect(page.locator('#save-warning')).toContainText('不兼容');
+  await expect(page.locator('#btn-continue')).toBeHidden();
+  await page.click('#entry-settings');
+  await page.click('#mute-btn');
+  expect(await page.evaluate((key) => localStorage.getItem(key), SAVE_KEY)).toBe('{"version":17}');
+  await page.evaluate(([current, legacy]) => {
+    localStorage.removeItem(current);
+    localStorage.setItem(legacy, JSON.stringify({ version: 1, discoveries: { old: { area: 'return', title: '旧版球面档案' } } }));
+  }, [SAVE_KEY, LEGACY_LOG_KEY]);
+  await page.reload();
+  await expect(page.locator('#btn-continue')).toBeVisible();
+  await page.click('#entry-log');
+  await page.click('button[data-category="space"]');
+  await expect(page.locator('#record-list')).toContainText('旧版球面档案');
+});
+
+test('instrument controls and spherical observer frame persist across reloads', async ({ page }) => {
+  const errors = watchErrors(page);
+  await boot(page);
+  await goto(page, 'beyond');
+  await tap(page, 'KeyR');
+  await tap(page, 'KeyF');
+  await setSlider(page, '#fd-c', 0.65);
+  const exhibit = await pose(page);
+  await resume(page, 'beyond');
+  expect(await pose(page)).toMatchObject({ c: exhibit.c, mode: exhibit.mode, ax: exhibit.ax });
+  await expect(page.locator('#fd-c')).toHaveValue('0.65');
+  await goto(page, 'return');
+  await tp(page, 1.31, 0.42);
+  await look(page, 0.4, 0.12);
+  const sphere = await pose(page);
+  await resume(page, 'return');
+  const restored = await pose(page);
+  for (const field of ['x1', 'x2', 'x3', 'x4', 'pitch', 'travel']) expect(restored[field]).toBeCloseTo(sphere[field], 6);
+  expect(restored.loop).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('reload keeps the portal trail, transported vector and curvature bench settings', async ({ page }) => {
+  const errors = watchErrors(page);
+  await boot(page);
+  await goto(page, 'paradox');
+  await tp(page, 6, 1.2);
+  await look(page, 0);
+  await hold(page, ['w', 'ShiftLeft'], 900);
+  expect((await pose(page)).room).toBe('B');
+  await resume(page, 'paradox');
+  expect((await pose(page)).room).toBe('B');
+  await tp(page, 6, 11);
+  await look(page, Math.PI);
+  await hold(page, ['w', 'ShiftLeft'], 800);
+  expect((await pose(page)).room).toBe('A');
+  await expect.poll(() => page.evaluate(() => JSON.parse(window.__beyondEuclid!.log()).discoveries['paradox-cycle2'])).toBeTruthy();
+  await goto(page, 'unbound');
+  await tp(page, 2.5, 27.35);
+  await look(page, Math.PI);
+  await hold(page, ['w', 'ShiftLeft'], 650);
+  await resume(page, 'unbound');
+  const corridor = await pose(page);
+  expect(corridor.laps).toBe(1);
+  expect(corridor.arrowY).toBeCloseTo(-1, 6);
+  await goto(page, 'unknown');
+  await setSlider(page, '#uk-L', 2.2);
+  const bench = await pose(page);
+  await resume(page, 'unknown');
+  expect(await pose(page)).toMatchObject({ L: 2.2, sumH: bench.sumH, sumS: bench.sumS });
+  await expect(page.locator('#uk-L')).toHaveValue('2.2');
+  expect(errors).toEqual([]);
+});

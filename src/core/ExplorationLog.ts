@@ -50,11 +50,22 @@ export class ExplorationLog {
       if (!raw) return emptyLog();
       const parsed = JSON.parse(raw) as Partial<LogSnapshot>;
       if (!parsed || parsed.version !== 1) return emptyLog();
+      const areas: LogSnapshot['areas'] = {};
+      for (const area of ['nexus' as const, ...AREA_ORDER]) {
+        const entry = parsed.areas?.[area];
+        if (!entry || typeof entry !== 'object') continue;
+        areas[area] = {
+          visits: Number.isSafeInteger(entry.visits) && entry.visits > 0 ? entry.visits : 1,
+          seconds: Number.isFinite(entry.seconds) && entry.seconds >= 0 ? entry.seconds : 0,
+          firstAt: Number.isFinite(entry.firstAt) ? entry.firstAt : Date.now(),
+          lastAt: Number.isFinite(entry.lastAt) ? entry.lastAt : Date.now(),
+        };
+      }
       return {
         version: 1,
         startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
-        totalSeconds: typeof parsed.totalSeconds === 'number' ? parsed.totalSeconds : 0,
-        areas: parsed.areas && typeof parsed.areas === 'object' ? parsed.areas : {},
+        totalSeconds: typeof parsed.totalSeconds === 'number' && Number.isFinite(parsed.totalSeconds) ? Math.max(0, parsed.totalSeconds) : 0,
+        areas,
         discoveries: parsed.discoveries && typeof parsed.discoveries === 'object' ? parsed.discoveries : {},
       };
     } catch {

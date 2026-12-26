@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import type { Interactable, PlayerPose } from '../game/types';
+import { rangeCheck, RELAY_ALIGNMENT, relayCheck, SIGNAL_NAMES } from '../game/Survey';
+import { surveyBearing } from '../geometry/SurveyRoute';
+import { directionText, SurveyInstrument } from './SurveyInstrument';
+import { readFrame } from './frames';
 import { HyperbolicSpace, buildOrder5CubicHoneycomb, cubeCenterOrbit } from '../geometry/HyperbolicSpace';
 import {
   add4,
@@ -30,8 +35,6 @@ interface Landmark {
   discoveryTitle: string;
   note: string;
   marker?: THREE.Mesh;
-  /** Ball-chart position of the marker in the original world chart. */
-  markerBase?: Vec3;
   discovered?: boolean;
 }
 
@@ -74,6 +77,8 @@ export class HyperbolicWorld implements World {
   readonly camera: THREE.PerspectiveCamera;
   private H = new HyperbolicSpace(1);
   private uniforms: SpaceUniforms = createSpaceUniforms('hyperbolic');
+  /** View-only isometry (U = g): for geometry already expressed in the live chart (geodesic guide). */
+  private viewUniforms: SpaceUniforms = createSpaceUniforms('hyperbolic');
 
   private p: Vec4 = [1, 0, 0, 0];
   private f: Vec4 = [0, 1, 0, 0];
@@ -95,7 +100,45 @@ export class HyperbolicWorld implements World {
   private lastGeoQ: Vec4 = [0, 0, 0, 0];
   private sun: THREE.DirectionalLight | null = null;
   private rim: THREE.DirectionalLight | null = null;
-  private promptText: string | null = null;
+  private measurement = { type: 'measure', gate: 0, beacon: 0, alignment: 0, facing: 0 };
+  private survey?: SurveyInstrument;
+  private turnHint = '';
+  readonly interactables: Interactable[] = [
+    {
+      id: 'gate', radius: 1.45, distance: () => this.measurement.gate,
+      enabled: () => {
+        if (this.host.campaign) return this.host.taskId === 'report' || !this.host.taskId;
+        return !['sample', 'relay', 'range'].includes(this.host.taskId ?? '') || this.measurement.gate < 0.4;
+      },
+      prompt: () => '返回枢纽 · THE NEXUS', onInteract: () => this.host.gotoArea('nexus'),
+    },
+    {
+      id: 'survey', radius: Infinity, distance: () => this.measurement.gate,
+      // During report the return gate must remain the actionable focus. The
+      // survey guide is an infinite-radius helper and would otherwise shadow
+      // the gate even when the observer is close enough to leave the area.
+      enabled: () => !!this.survey?.prompt && ['triangulate', 'bridge', 'calibrate'].includes(this.host.taskId ?? ''),
+      prompt: () => this.survey!.prompt,
+      onInteract: () => this.survey!.interact(),
+    },
+    {
+      id: 'instrument', radius: Infinity, distance: () => this.measurement.gate,
+      enabled: () => ['sample', 'relay', 'range'].includes(this.host.taskId ?? ''),
+      prompt: () => {
+        const { gate, beacon, alignment, facing } = this.measurement;
+        if (this.host.taskId === 'sample') return `采样 · 距光碑 ${beacon.toFixed(2)}${beacon <= 0.35 ? ' · 信号已锁定' : ''}`;
+        if (this.host.taskId === 'relay') {
+          const status = relayCheck(gate, beacon, alignment).solved ? '已对齐' :
+            alignment > RELAY_ALIGNMENT ? '偏离连线' : gate > beacon ? '靠近环门' : '靠近光碑';
+          return `放置中继 · 环门 ${gate.toFixed(2)} / 光碑 ${beacon.toFixed(2)} · ${status}`;
+        }
+        const status = !rangeCheck(gate, 1).solved ? (gate < 3 ? '远离环门' : '靠近环门') :
+          rangeCheck(gate, facing).solved ? '已瞄准' : this.turnHint;
+        return `校准 · 距环门 ${gate.toFixed(2)} / 3.00 · ${status}`;
+      },
+      onInteract: () => this.host.submit(this.measurement),
+    },
+  ];
   private stats = { vertices: 0, edges: 0, edgeLength: 0, cutoff: 0 };
   private startToVertex = 0;
   private deepDiscovered = false;
@@ -299,23 +342,29 @@ export class HyperbolicWorld implements World {
       addBox(mbAccent, place, baseBall, 0.49, 2.7, 0.075, [1.0, 0.72, 0.34]);
       const top = H.project(H.exp(base, upAt, 3.66));
       const r2 = len3(top) * len3(top);
+      // The GPU shader reads the `position` attribute only (no model matrix), so the
+      // landmark position is baked into the geometry in ORIGINAL world-chart coordinates
+      // and shaded with the world isometry U = g·worldT — it then follows every re-centring.
+      const markerGeo = new THREE.OctahedronGeometry(Math.max((0.17 * (1 - r2)) / 2, 0.0009), 0);
+      markerGeo.translate(top[0], top[1], top[2]);
       const marker = new THREE.Mesh(
-        new THREE.OctahedronGeometry(Math.max((0.17 * (1 - r2)) / 2, 0.0009), 0),
+        markerGeo,
         createSpaceBasicMaterial(this.uniforms, { color: 0xffc36b, toneMapped: false, transparent: true, opacity: 0.9 }),
       );
-      marker.position.set(top[0], top[1], top[2]);
       marker.visible = false;
       scene.add(marker);
       this.landmarks.push({
         id: def.id,
-        name: def.name,
+        name: this.host.campaign ? `光碑 · ${SIGNAL_NAMES[this.landmarks.length - 1]}` : def.name,
         point: eyeP,
         discoverRadius: 1.75,
         discoveryTitle: def.title,
         note: def.note,
         marker,
-        markerBase: top,
       });
+    }
+    if (this.host.campaign) {
+      this.survey = new SurveyInstrument(this.host, H, scene, this.uniforms, origin, this.landmarks.slice(1).map((lm) => lm.point));
     }
     scene.add(new THREE.Mesh(mbStone.build(), createSpaceStandardMaterial(this.uniforms, { vertexColors: true, roughness: 0.78, metalness: 0.08 })));
     scene.add(
@@ -325,10 +374,12 @@ export class HyperbolicWorld implements World {
       ),
     );
 
-    // dynamic geodesic to the selected target (observation mode only)
+    // dynamic geodesic to the selected target (observation mode only):
+    // vertices are rebuilt in the LIVE chart (this.p), so they are shaded with the
+    // view-only isometry g — not with g·worldT (that would apply worldT twice).
     this.geoMesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      createSpaceBasicMaterial(this.uniforms, { color: 0xffd08a, toneMapped: false, transparent: true, opacity: 0.98 }),
+      createSpaceBasicMaterial(this.viewUniforms, { color: 0xffd08a, toneMapped: false, transparent: true, opacity: 0.98 }),
     );
     this.geoMesh.frustumCulled = false;
     this.geoMesh.visible = false;
@@ -449,10 +500,11 @@ export class HyperbolicWorld implements World {
     }
   }
 
-  update(dt: number, input: InputSnapshot, look: LookDelta, actions: Actions, _time: number): FrameOutput {
+  update(dt: number, input: InputSnapshot, look: LookDelta, actions: Actions, time: number): FrameOutput {
     const H = this.H;
     /* ---- orientation ---- */
-    const turn = look.dx * 1.1;
+    const aim = actions.orient && this.survey?.bearing;
+    const turn = aim ? aim.yaw : look.dx * 1.1;
     if (Math.abs(turn) > 1e-9) {
       const c = Math.cos(turn);
       const s = Math.sin(turn);
@@ -461,11 +513,13 @@ export class HyperbolicWorld implements World {
       this.f = mnorm4(nf);
       this.r = mnorm4(nr);
     }
-    this.pitch = clamp(this.pitch - look.dy * 1.0, -1.25, 1.25);
+    this.pitch = clamp(this.pitch + (aim ? aim.pitch : -look.dy), -1.55, 1.55);
 
     /* ---- intrinsic movement (left-invariant geodesic flow) ---- */
-    const speed = input.run ? 3.7 : 1.55;
-    const k = 1 - Math.exp(-dt * 8);
+    const precision = this.host.taskId === 'relay' ? Math.abs(this.measurement.beacon - this.measurement.gate) / 2
+      : this.host.taskId === 'range' ? Math.abs(this.measurement.gate - 3) : this.survey?.slowDownAt ?? Infinity;
+    const speed = input.run ? 3.7 : clamp(precision * 3, 0.19, 1.55);
+    const k = 1 - Math.exp(-dt * (precision < 0.55 && !input.run ? 24 : 8));
     this.velF += (input.forward * speed - this.velF) * k;
     this.velS += (input.strafe * speed - this.velS) * k;
     const cp = Math.cos(this.pitch);
@@ -509,6 +563,7 @@ export class HyperbolicWorld implements World {
     const Uw = mulMat4(g, this.worldT);
     const Up = mulMat4(g, this.patchT);
     setSpaceView(this.uniforms, Uw);
+    setSpaceView(this.viewUniforms, g);
     setSpaceView(this.patchUniforms, Up);
     // world-fixed lights: rotate the fixed world directions into the view chart
     const ldv = mulMat4Vec(Uw, [0, WORLD_LIGHT[0], WORLD_LIGHT[1], WORLD_LIGHT[2]]);
@@ -537,10 +592,6 @@ export class HyperbolicWorld implements World {
     for (const lm of this.landmarks) {
       if (!lm.marker) continue;
       lm.marker.visible = this.observing && lm === this.target;
-      if (lm.marker.visible && lm.markerBase) {
-        const mp = H.project(mulMat4Vec(this.worldT, H.hyperFromBall(lm.markerBase)));
-        lm.marker.position.set(mp[0], mp[1], mp[2]);
-      }
     }
     if (this.geoMesh) {
       if (this.observing && this.target) {
@@ -554,13 +605,16 @@ export class HyperbolicWorld implements World {
     }
 
     /* ---- interaction: return gate at the origin ---- */
-    const dGate = H.distance(this.p, mulMat4Vec(this.worldT, [1, 0, 0, 0]));
-    if (dGate < 1.45) {
-      this.promptText = '返回枢纽 · THE NEXUS';
-      if (actions.interact) this.host.gotoArea('nexus');
-    } else {
-      this.promptText = null;
+    const gate = H.log(this.p, mulMat4Vec(this.worldT, this.landmarks[0].point));
+    const beacon = H.log(this.p, mulMat4Vec(this.worldT, this.landmarks[1].point));
+    this.measurement.gate = gate.length;
+    this.measurement.beacon = beacon.length;
+    this.measurement.alignment = mdot(gate.direction, beacon.direction);
+    this.measurement.facing = mdot(gate.direction, add4(scale4(this.f, cp), scale4(this.u, sp)));
+    if (this.host.taskId === 'range') {
+      this.turnHint = directionText(surveyBearing(H, this.p, this.f, this.u, this.r, this.pitch, mulMat4Vec(this.worldT, this.landmarks[0].point)));
     }
+    this.survey?.update(this.p, this.f, this.u, this.r, this.pitch, this.worldT, time, actions.signal);
 
     /* ---- live readouts (all computed from the engine every frame) ----
      * The live chart is re-centred on the visitor (|u| ≤ 0.3), so the hyperboloid
@@ -570,7 +624,7 @@ export class HyperbolicWorld implements World {
     const br = len3(ball);
     const lambda = H.conformalFactor(ball);
     const normCheck = mdot(this.p, this.p);
-    const dStart = H.distance(this.p, mulMat4Vec(this.worldT, [1, 0, 0, 0]));
+    const dStart = gate.length;
     const f3 = (v: number | readonly number[]): string =>
       typeof v === 'number' ? v.toFixed(3) : v.map((x) => x.toFixed(3)).join(', ');
     let targetInfo: ObservationData['target'] = null;
@@ -614,7 +668,32 @@ export class HyperbolicWorld implements World {
       ],
       target: targetInfo,
     };
-    return { observation, prompt: this.promptText };
+    return { observation, prompt: null, survey: this.survey?.display };
+  }
+
+  capturePose(): PlayerPose {
+    return {
+      position: this.H.project(this.p), yaw: 0, pitch: this.pitch,
+      extra: {
+        frame: [...this.p, ...this.f, ...this.u, ...this.r], world: [...this.worldT], patch: [...this.patchT],
+        travel: this.travel, snaps: this.snaps, recenters: this.recenters,
+      },
+    };
+  }
+
+  restorePose(pose: PlayerPose): void {
+    const extra = pose.extra;
+    const frame = readFrame(extra?.frame, true);
+    if (!extra || !frame || !Array.isArray(extra.world) || !Array.isArray(extra.patch)) return;
+    if (!readFrame(extra.world, true) || !readFrame(extra.patch, true)) return;
+    [this.p, this.f, this.u, this.r] = frame;
+    this.worldT = [...extra.world];
+    this.patchT = [...extra.patch];
+    this.pitch = pose.pitch;
+    if (typeof extra.travel === 'number') this.travel = extra.travel;
+    if (typeof extra.snaps === 'number') this.snaps = extra.snaps;
+    if (typeof extra.recenters === 'number') this.recenters = extra.recenters;
+    this.geoDirty = true;
   }
 
   debugPose(): Record<string, number | string> {

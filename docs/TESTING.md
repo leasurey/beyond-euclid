@@ -1,5 +1,7 @@
 # 测试与实测记录（BEYOND EUCLID V1.0）
 
+> 本文保留原版基线。Phase 1 回归见 [HANDOFF.md](HANDOFF.md)，本地任务与存档的新测试见 [PHASE-2.md](PHASE-2.md)。
+
 所有结果均为本机实际运行所得；未运行或未测量的项目在文中明确标注。
 
 ## 1. 环境

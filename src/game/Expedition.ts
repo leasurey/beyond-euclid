@@ -1,0 +1,445 @@
+import type { AreaId } from '../core/types';
+import { AREAS, AREA_ORDER } from '../worlds/areas';
+import { DiscoverySystem } from './DiscoverySystem';
+import { GameState } from './GameState';
+import { HintSystem } from './HintSystem';
+import { LogManager } from './LogManager';
+import { ProgressSystem } from './ProgressSystem';
+import { PuzzleSystem } from './PuzzleSystem';
+import type { PuzzleEvent, PuzzleResult } from './types';
+import { foyer, rangeCheck, relayCheck, surveyStages, type Stage } from './Survey';
+
+const stages: Stage[] = [
+  {
+    id: 'sync', area: 'nexus', title: '唤醒终端', goal: '走到中央光环下，启动研究终端',
+    hints: {
+      1: '抬头找大厅中央最亮的一对圆环。',
+      2: '向圆环正下方的圆台靠近，直到出现交互提示。',
+      3: '从起点向前走到圆台旁，按 E 或点「交互」启动终端。',
+    },
+    check: (event) => event.type === 'terminal',
+  },
+  {
+    id: 'sample', area: 'expanding', title: '光碑采样', goal: '靠近正前方的第一座光碑并采样',
+    hints: {
+      1: '从枢纽绕过圆台，走进标有 01 的琥珀色门。',
+      2: '进入后保持初始朝向，向前走，留意光碑的距离读数。',
+      3: '光碑在起点正前方 1.95 处。距碑不超过 0.35 时按交互。迷路可从菜单返回枢纽重进。',
+    },
+    check: (event) => event.type === 'measure' && typeof event.beacon === 'number' && event.beacon >= 0 && event.beacon <= 0.35
+      ? true : { solved: false, feedback: '信号太弱，再靠近第一座光碑。' },
+  },
+  {
+    id: 'relay', area: 'expanding', title: '等距中继', goal: '在环门和光碑的测地中点放置中继器',
+    hints: {
+      1: '画面里的正中间，未必是路程的一半。比较到两端的实际距离。',
+      2: '沿原路后退，使两端距离相等，而且环门与光碑在你两侧正相对。',
+      3: '保持初始朝向，退到两边都接近 0.98，看到「已对齐」后交互。',
+    },
+    check: (event) => event.type === 'measure' && relayCheck(event.gate, event.beacon, event.alignment),
+  },
+  {
+    id: 'range', area: 'expanding', title: '回波校准', goal: '离环门 3.00 处，回望环心并校准',
+    hints: {
+      1: '仪器只读你与起点间的最短距离，绕路不会增加读数。',
+      2: '穿过光碑继续前进，距离读数接近 3.00 时停下，转身找环门。',
+      3: '距环门 2.88 至 3.12 时原地转身，调整视角至显示「已瞄准」，然后交互。',
+    },
+    check: (event) => event.type === 'measure' && rangeCheck(event.gate, event.facing),
+  },
+  {
+    id: 'report', area: 'nexus', title: '回传报告', goal: '返回中央光环，提交双曲测距报告',
+    hints: {
+      1: '报告要交给第一次启动的终端。',
+      2: '走回出发的环门交互，或在菜单中选择「返回枢纽」。',
+      3: '回到大厅中央圆台旁交互，即可归档测距报告。',
+    },
+    check: (event) => event.type === 'terminal',
+  },
+];
+
+const campaignStages = [foyer, stages[0], ...surveyStages, stages[4]];
+
+const sphereStages: Stage[] = [
+  {
+    id: 'sphere-route', area: 'return', title: '四站大圆', goal: '沿同一条大圆依次记录四个球面路标',
+    hints: {
+      1: '从 02 区出发点沿蓝色大圆前进，路标会按顺序出现。',
+      2: '依次记录四分之一周、对跖点、四分之三周和回到出发点。',
+      3: '每个路标靠近后按 E。顺序是 s = π/2、π、3π/2、2π。',
+    },
+    check: (event, context) => {
+      const order = [1, 2, 3, 0];
+      const count = context.progress?.sideProgress['sphere-route'] ?? 0;
+      if (event.type !== 'sphere-marker' || typeof event.index !== 'number' || !Number.isInteger(event.index)
+        || event.index < 0 || event.index > 3) return { solved: false, feedback: '靠近当前路标后再记录。' };
+      if (event.index !== order[count]) return { solved: false, progress: 0, feedback: '顺序错误，按大圆的行进次序重新开始。' };
+      const next = count + 1;
+      return { solved: next === order.length, progress: next, feedback: `路标 ${next} / ${order.length} 已记录` };
+    },
+  },
+  {
+    id: 'sphere-loop', area: 'return', title: '回路锚定', goal: '完成一整圈真实大圆，并在闭合点放置回路锚',
+    hints: {
+      1: '从出发点继续沿原方向走，观察净转角而不是只看当前位置。',
+      2: '只有同一大圆、单向走满 2π 且标架对齐才算闭合。',
+      3: '回到出发点看到“闭合测地线完成”后，按 E 放置回路锚。',
+    },
+    check: (event) => event.type === 'sphere-loop' && event.closed === true && event.frameAligned === true
+      ? true : { solved: false, feedback: '还没有完成一整圈对齐的大圆。' },
+  },
+  {
+    id: 'sphere-choice', area: 'return', title: '对跖点选路', goal: '在对跖点选择仍位于原大圆的方向门',
+    hints: {
+      1: '三个方向门看起来都离对跖点一样近，比较它们与原大圆切线的关系。',
+      2: '用测向面板选择沿蓝色大圆继续的门。',
+      3: '在对跖点按 1，选择“沿大圆继续”。',
+    },
+    check: (event) => {
+      if (event.type !== 'sphere-choice' || typeof event.choice !== 'number') return { solved: false, feedback: '走到对跖点，在对跖点选择一扇方向门。' };
+      if (event.atAntipode !== true) return { solved: false, feedback: '方位门只在对跖点（路标 s = π）开启。' };
+      return event.choice === 0 && event.onGreatCircle === true
+        ? true
+        : { solved: false, feedback: '这扇门偏离了原大圆，重新比较方向。' };
+    },
+  },
+];
+
+const paradoxStages: Stage[] = [
+  {
+    id: 'paradox-pair', area: 'paradox', title: '双门闭环', goal: '在序厅与回廊之间各走一次两扇不同的门，回到出发的房间',
+    hints: {
+      1: '序厅有不止一扇门通向同一间回廊。',
+      2: '一扇出去、另一扇回来：北墙的门与东墙的门都通向回廊。',
+      3: '从序厅北门进回廊，再从回廊南门回到序厅；这一次闭环由两扇不同的门组成。',
+    },
+    check: (event) => {
+      if (event.type !== 'paradox-cycle' || event.length !== 2) return { solved: false, feedback: '需要一条穿过两扇门的闭环。' };
+      return event.distinctPortals === true && event.distinctRooms === true && event.rooms === 2
+        ? true
+        : { solved: false, feedback: '两次穿的是同一扇门，或没有回到出发的房间。' };
+    },
+  },
+  {
+    id: 'paradox-triple', area: 'paradox', title: '三室闭环', goal: '走一条经过三个不同房间的闭环，回到出发的房间',
+    hints: {
+      1: '回廊北门的另一侧是镜像厅；镜像厅的东墙还有一扇回到序厅的门。',
+      2: '序厅 → 回廊 → 镜像厅 → 序厅：每一段都用不同的门。',
+      3: '从序厅北门进回廊，回廊北门进镜像厅，镜像厅东门回到序厅，闭环会自动记录。',
+    },
+    check: (event) => {
+      if (event.type !== 'paradox-cycle' || event.length !== 3) return { solved: false, feedback: '需要一条经过三个不同房间的闭环。' };
+      return event.distinctPortals === true && event.distinctRooms === true
+        ? true
+        : { solved: false, feedback: '闭环里有重复的门或重复的房间。' };
+    },
+  },
+  {
+    id: 'paradox-tour', area: 'paradox', title: '四室环游', goal: '依次穿过全部四个房间，从不同的门环游一周回到起点',
+    hints: {
+      1: '四个房间排成一个环：回廊 → 镜像厅 → 静默室 → 序厅。',
+      2: '每一站都从北墙的门继续前行：序厅 → 回廊 → 镜像厅 → 静默室 → 序厅。',
+      3: '按序厅、回廊、镜像厅、静默室的顺序走一圈，回到序厅时闭环自动记录。',
+    },
+    check: (event) => {
+      if (event.type !== 'paradox-cycle' || event.length !== 4) return { solved: false, feedback: '需要一条穿过四个不同房间的闭环。' };
+      return event.distinctPortals === true && event.distinctRooms === true && event.rooms === 4
+        ? true
+        : { solved: false, feedback: '闭环里有重复的门或房间，未经过全部四个房间。' };
+    },
+  },
+];
+
+/** Check a recorded cross-section against the shape the active 04 task asks for. */
+const sectionCheck = (event: PuzzleEvent, target: string) =>
+  event.type === 'beyond-section' && event.shape === target
+    ? true
+    : {
+        solved: false,
+        feedback: `当前截形是「${typeof event.label === 'string' ? event.label : '未测量'}」，还不是「${target}」。调整旋转与 c 后再记录。`,
+      };
+
+const beyondStages: Stage[] = [
+  {
+    id: 'beyond-tetra', area: 'beyond', title: '截面 · 四面体', goal: '转动四维对象并移动截面，切出一个四面体（4 顶点 / 4 面）',
+    hints: {
+      1: '先按 R 停下自动旋转，再按 C 释放鼠标，就能拖动四维实验台上的滑块。',
+      2: '把截面推离中心（c 接近 1.4），让超平面只削到超立方体的一个顶角。',
+      3: '把转角设为 θxw 132°、θyw 36°、θzw 30°，c 设为 1.40；读数出现「四面体」后走到右侧截面前按 E 记录。',
+    },
+    check: (event) => sectionCheck(event, '四面体'),
+  },
+  {
+    id: 'beyond-trunc', area: 'beyond', title: '截面 · 截角四面体', goal: '把四面体的四个角削去，切出一个截角四面体（12 顶点 / 8 面）',
+    hints: {
+      1: '方向不变，把截面从角上往中心移一点。',
+      2: '保持 θxw 132°、θyw 36°、θzw 30°，把 c 从 1.40 移到 0.40 附近。',
+      3: '读数显示「截角四面体（12 顶点 / 18 棱 / 8 面）」后，在右侧截面前按 E 记录。',
+    },
+    check: (event) => sectionCheck(event, '截角四面体'),
+  },
+  {
+    id: 'beyond-hex', area: 'beyond', title: '截面 · 六棱柱', goal: '让截面穿过超立方体中心，切出一个六棱柱（12 顶点 / 18 棱 / 8 面）',
+    hints: {
+      1: '把 c 调到 0：超平面正好经过超立方体的中心。',
+      2: '保持 θxw 132°、θyw 36°、θzw 30°，把 c 精确设为 0.00。',
+      3: '读数显示「六棱柱（12 顶点 / 18 棱 / 8 面）」后，在右侧截面前按 E 记录。',
+    },
+    check: (event) => sectionCheck(event, '六棱柱'),
+  },
+];
+
+/** 05: the twisted corridor closes the carried frame only after four crossings (4 × 90°). */
+const unboundStages: Stage[] = [
+  {
+    id: 'unbound-turn', area: 'unbound', title: '扭转门 · 90°', goal: '穿过扭转门一次，让携带箭头相对初始方向转过 90°',
+    hints: {
+      1: '沿回环走廊一直向前走到尽头的扭转门；门框是正方形，穿过后会回到走廊的另一端。',
+      2: '每穿过一次扭转门，携带的方向向量被粘合旋转 90°；观察面板的「与初始夹角」会随之改变。',
+      3: '按住 Shift 沿走廊直行穿过扭转门一次，看到夹角 90° 时任务自动记录。',
+    },
+    check: (event) => event.type === 'unbound-lap' && typeof event.laps === 'number' && Math.abs(event.laps) >= 1
+      && (event.order === 1 || event.order === 3) && typeof event.angleDeg === 'number' && Math.abs(event.angleDeg - 90) <= 15
+      ? true
+      : { solved: false, feedback: '箭头还没有相对初始方向转过 90°。' },
+  },
+  {
+    id: 'unbound-closure', area: 'unbound', title: '和乐闭合', goal: '继续穿过扭转门，直到携带箭头回到初始方向（四圈闭合）',
+    hints: {
+      1: '沿同一个方向继续穿过扭转门：两圈 180°，三圈 270°，四圈 360°。',
+      2: '保持同一个行进方向，不要中途折返，否则圈数会被抵消。',
+      3: '再穿过扭转门三圈，当夹角回到 0°、面板显示 4 / 4 个环绕节点时任务自动记录。',
+    },
+    check: (event) => event.type === 'unbound-lap' && typeof event.laps === 'number' && Math.abs(event.laps) >= 4
+      && event.order === 0 && typeof event.angleDeg === 'number' && event.angleDeg <= 15
+      ? true
+      : { solved: false, feedback: '箭头还没有回到初始方向（需要四圈闭合）。' },
+  },
+];
+
+/** 06 几何核心区: both readings must hold on the curvature bench before the core starts. */
+const CORE_SUM_S_MIN = 260;
+const CORE_SUM_H_MAX = 137;
+const fmtDeg = (v: unknown): string => (typeof v === 'number' ? v.toFixed(1) : '—');
+const benchMeets = (event: PuzzleEvent): boolean =>
+  typeof event.sumE === 'number' && Math.abs(event.sumE - 180) <= 0.5
+  && typeof event.sumS === 'number' && event.sumS >= CORE_SUM_S_MIN
+  && typeof event.sumH === 'number' && event.sumH <= CORE_SUM_H_MAX;
+const benchFeedback = (event: PuzzleEvent): string =>
+  `当前读数：S³ ${fmtDeg(event.sumS)}° · H³ ${fmtDeg(event.sumH)}°。需要 S³ ≥ ${CORE_SUM_S_MIN}° 且 H³ ≤ ${CORE_SUM_H_MAX}°（把 L 调到 1.50 以上）。`;
+
+const coreStages: Stage[] = [
+  {
+    id: 'core-bench', area: 'unknown', title: '核心 · 曲率校准', goal: `在曲率实验台把 L 调大，使 S³ 内角和 ≥ ${CORE_SUM_S_MIN}° 且 H³ 内角和 ≤ ${CORE_SUM_H_MAX}° 后记录`,
+    hints: {
+      1: '走到中央圆台旁操作 L 滑块：L 越大，球面三角形的盈余越多，双曲三角形的亏损越多。',
+      2: '按 C 释放鼠标，把 L 从 1.20 往右拖到 1.50 或更大。',
+      3: '把 L 调到 1.50 以上（例如 1.60），读数 S³ > 260°、H³ < 137° 后，在圆台旁按 E 记录。',
+    },
+    check: (event) => event.type === 'core-bench'
+      ? (benchMeets(event) ? true : { solved: false, feedback: benchFeedback(event) })
+      : { solved: false, feedback: '在曲率实验台记录当前的曲率三角形。' },
+  },
+  {
+    id: 'core-ignite', area: 'unknown', title: '几何核心 · 启动', goal: '在读数仍然达标的情况下，于中央圆台启动几何核心',
+    hints: {
+      1: '不用改动滑块：只要读数仍满足 S³ ≥ 260° 与 H³ ≤ 137°，核心就能启动。',
+      2: '回到中央圆台旁（L 滑块所在的台子），按 E 交互。',
+      3: '保持 L ≥ 1.50，在圆台旁按 E 启动几何核心，结束本次研究。',
+    },
+    check: (event) => event.type === 'core-ignite'
+      ? (benchMeets(event) ? true : { solved: false, feedback: benchFeedback(event) })
+      : { solved: false, feedback: '在中央圆台启动几何核心。' },
+  },
+];
+
+/** Research side quests, one group per area, active after the report is filed. */
+const sideQuests: { area: AreaId; stages: Stage[] }[] = [
+  { area: 'return', stages: sphereStages },
+  { area: 'paradox', stages: paradoxStages },
+  { area: 'beyond', stages: beyondStages },
+  { area: 'unbound', stages: unboundStages },
+  { area: 'unknown', stages: coreStages },
+];
+
+export class Expedition {
+  readonly discoveries: DiscoverySystem;
+  readonly hints: HintSystem;
+  readonly logs: LogManager;
+  readonly progress: ProgressSystem;
+  private readonly puzzles: PuzzleSystem;
+
+  constructor(readonly state: GameState) {
+    this.discoveries = new DiscoverySystem(state);
+    this.progress = new ProgressSystem(state);
+    this.logs = new LogManager(state);
+    this.puzzles = new PuzzleSystem(state);
+    this.hints = new HintSystem(state, this.puzzles);
+    for (const stage of [...stages, foyer, ...surveyStages, ...sphereStages, ...paradoxStages, ...beyondStages, ...unboundStages, ...coreStages]) {
+      this.puzzles.register({ ...stage, onSolve: () => this.record(stage) });
+    }
+  }
+
+  get active(): Stage | undefined {
+    const route = this.state.campaign ? campaignStages : stages;
+    return route.find((stage) => !this.puzzles.solved(stage.id));
+  }
+
+  /** Mainline tasks remain global. Area side quests appear only after the
+   * report is archived and only while the player is in their target area. */
+  activeFor(area: AreaId): Stage | undefined {
+    const main = this.active;
+    if (main) return main.area === area ? main : undefined;
+    if (!this.state.campaign || !this.puzzles.solved('report')) return undefined;
+    // a locked area shows no task (the geometric core opens only after the 02–05 research)
+    if (this.lockReason(area)) return undefined;
+    return sideQuests.find((group) => group.area === area)?.stages.find((stage) => !this.puzzles.solved(stage.id));
+  }
+
+  lockReason(area: AreaId): string | null {
+    if (!this.state.campaign || area === 'nexus') return null;
+    if (!this.puzzles.solved('foyer')) return '先启动前厅控制台';
+    if (!this.puzzles.solved('sync')) return '先启动中央研究终端';
+    if (area === 'expanding') return null;
+    if (!this.puzzles.solved('calibrate')) return '完成 01 区的回波校准';
+    if (area !== 'return' && !this.puzzles.solved('report')) return '回到终端提交报告';
+    if (area === 'unknown') {
+      // the geometric core opens only once the 02–05 research tasks are archived
+      const remaining = this.pendingResearch();
+      if (remaining > 0) return `先在 02–05 区完成研究任务（还剩 ${remaining} 步）`;
+    }
+    return null;
+  }
+
+  /** Unsolved research steps in areas 02–05 (the core's own tasks are not counted). */
+  private pendingResearch(): number {
+    let remaining = 0;
+    for (const group of sideQuests) {
+      if (group.area === 'unknown') continue;
+      for (const stage of group.stages) if (!this.puzzles.solved(stage.id)) remaining++;
+    }
+    return remaining;
+  }
+
+  /** True when every stage of the current route (main line and all research tasks) is solved. */
+  get complete(): boolean {
+    const all = this.state.campaign ? [...campaignStages, ...sideQuests.flatMap((group) => group.stages)] : stages;
+    return all.every((stage) => this.puzzles.solved(stage.id));
+  }
+
+  enter(area: AreaId): void {
+    if (this.lockReason(area)) return;
+    const info = AREAS[area];
+    this.state.unlockArea(area, false);
+    this.state.setArea(area, undefined, false);
+    this.logs.add({ id: `map:${area}`, category: 'map', title: `${info.index} · ${info.cn}`, text: info.tagline, area }, false);
+    this.logs.add({ id: `geometry:${area}`, category: 'geometry', title: info.geometryLabel, text: info.model, area }, false);
+    this.updateTask();
+    this.state.save('area-change');
+  }
+
+  objective(area: AreaId): string {
+    const stage = this.activeFor(area);
+    const main = this.active;
+    if (!main && stage) return stage.goal;
+    if (!main) return '双曲测距报告已归档 · 各区研究任务可在研究终端查看';
+    if (main.area === area) return main.goal;
+    if (area === 'nexus') return this.state.campaign ? '沿金色箭头绕过圆台，进入 01 号门' : '绕过圆台，进入琥珀色的 01 号门';
+    return main.area === 'nexus' ? `返回枢纽 · ${main.title}` : '返回枢纽，进入 01 号门继续测距';
+  }
+
+  submit(area: AreaId, event: PuzzleEvent): PuzzleResult | null {
+    const stage = this.activeFor(area);
+    if (!stage || stage.area !== area) return null;
+    const result = this.puzzles.evaluate(stage.id, event);
+    if (!result.solved && stage.id === 'triangulate' && result.progress !== undefined) {
+      this.state.setSignals(result.progress);
+    }
+    if (stage.id === 'sphere-route' && result.progress !== undefined) {
+      this.state.setSideProgress(stage.id, result.progress, false);
+      this.state.save('puzzle');
+    }
+    return result;
+  }
+
+  private record(stage: Stage): void {
+    if (this.state.campaign) {
+      for (const area of AREA_ORDER) if (!this.lockReason(area)) this.state.unlockArea(area, false);
+      if (stage.id === 'triangulate') {
+        this.state.setSignals(0, false);
+        this.discoveries.discover('survey-compression', { area: 'expanding', title: '三座等大的光碑',
+          text: '岚、潮、星距环门分别为 1.95、2.95、3.85。越靠近球图边界，同样长的路程在图上越短。' }, false);
+      }
+    }
+    this.logs.add({ id: `puzzle:${stage.id}`, category: 'puzzle', title: stage.title, text: stage.goal, area: stage.area }, false);
+    if (stage.id === 'report') {
+      this.logs.add({ id: 'experiment:range', category: 'experiment', title: '01 · 双曲测距报告', area: 'expanding',
+        text: this.state.campaign
+          ? '岚、潮、星依次点亮。中继器位于岚与潮之间，两束信号等长、方向相反。在距起点 3.00 的校准环内，回望起点收到了回波。02 区归返之境已开放。'
+          : '环门至光碑的测地距离为 1.95，中继器将它等分。回波在距环门 3.00 处重新锁定。图上的距离会压缩，测距仪读的是实际路程。' }, false);
+    }
+    if (stage.id === 'sphere-route') {
+      this.discoveries.discover('return-sequence', { area: 'return', title: '四站大圆记录',
+        text: '四个路标沿同一条大圆依次位于 π/2、π、3π/2 和 2π。球面上的回路在出发点闭合。' }, false);
+    } else if (stage.id === 'sphere-loop') {
+      this.discoveries.discover('return-anchor', { area: 'return', title: '回路锚',
+        text: '真实大圆完成一周，净转角、单调路程、起点位置和到达切线同时通过检验。' }, false);
+    } else if (stage.id === 'sphere-choice') {
+      this.logs.add({ id: 'experiment:sphere', category: 'experiment', title: '02 · 球面归返报告', area: 'return',
+        text: '四站路标按测地距离记录，闭合大圆在对跖点选择了仍位于原大圆的方向门。' }, false);
+    } else if (stage.id === 'paradox-pair') {
+      this.logs.add({ id: 'puzzle:paradox-pair', category: 'puzzle', title: '03 · 双门闭环', area: 'paradox',
+        text: '序厅北门与东门都通向同一间回廊；从一扇出去、另一扇回来，两扇不同的门在序厅闭合。' }, false);
+    } else if (stage.id === 'paradox-triple') {
+      this.logs.add({ id: 'puzzle:paradox-triple', category: 'puzzle', title: '03 · 三室闭环', area: 'paradox',
+        text: '序厅 → 回廊 → 镜像厅 → 序厅，三扇不同的门回到出发的房间。' }, false);
+    } else if (stage.id === 'paradox-tour') {
+      this.logs.add({ id: 'experiment:paradox', category: 'experiment', title: '03 · 拓扑闭环报告', area: 'paradox',
+        text: '两门闭环、三室闭环与四室环游都在局部平坦的欧氏房间中完成。环路与和乐来自门洞的粘合方式，不是曲率。' }, false);
+    } else if (stage.id === 'beyond-tetra') {
+      this.logs.add({ id: 'puzzle:beyond-tetra', category: 'puzzle', title: '04 · 截面：四面体', area: 'beyond',
+        text: '超平面只削到超立方体的一个顶角时，截面是四面体（4 顶点 / 6 棱 / 4 面）。' }, false);
+    } else if (stage.id === 'beyond-trunc') {
+      this.logs.add({ id: 'puzzle:beyond-trunc', category: 'puzzle', title: '04 · 截面：截角四面体', area: 'beyond',
+        text: '把截面从角上内移，四面体的四个顶点被削成三角形，截面由 4 个三角形与 4 个六边形围成（截角四面体）。' }, false);
+    } else if (stage.id === 'beyond-hex') {
+      this.logs.add({ id: 'experiment:beyond', category: 'experiment', title: '04 · 四维截面报告', area: 'beyond',
+        text: '同一朝向下把 w′ = c 从 1.40 移到 0.40 再到 0.00，截面依次是四面体、截角四面体、六棱柱。截面形状取决于超平面的方向与位置，而不是四维对象本身。' }, false);
+    } else if (stage.id === 'unbound-turn') {
+      this.logs.add({ id: 'puzzle:unbound-turn', category: 'puzzle', title: '05 · 扭转门 · 90°', area: 'unbound',
+        text: '穿过一次扭转门，携带的方向向量被粘合旋转了 90°；相机本身不滚动。' }, false);
+    } else if (stage.id === 'unbound-closure') {
+      this.logs.add({ id: 'experiment:unbound', category: 'experiment', title: '05 · 拓扑和乐报告', area: 'unbound',
+        text: '四圈之后 4 × 90° = 360°，携带向量回到初始方向；和乐以 4 为阶，来自走廊两端的扭转粘合而不是曲率。' }, false);
+    } else if (stage.id === 'core-bench') {
+      this.logs.add({ id: 'puzzle:core-bench', category: 'puzzle', title: '几何核心 · 曲率校准', area: 'unknown',
+        text: '同一 L 下：E³ 内角和恒为 180°；S³ 超过 260°；H³ 低于 137°。内角和 − π 等于面积乘以曲率（Gauss–Bonnet）。' }, false);
+    } else if (stage.id === 'core-ignite') {
+      this.logs.add({ id: 'experiment:core', category: 'experiment', title: '几何核心 · 研究总结', area: 'unknown',
+        text: '双曲测距（H³ 亏损）、球面归返（S³ 盈余与对跖点）、拓扑闭环（平坦房间的环路）、四维截面（w′ = c 的形状族）与扭转和乐（4 阶）在同一实验台对照。曲率决定三角形内角和，粘合决定环路与和乐；研究任务全部完成。' }, false);
+    }
+    this.updateTask();
+  }
+
+  /**
+   * Test-only helper: settle stages through the normal settlement path so E2E tests can
+   * set up a campaign state (e.g. a filed report) without replaying the whole main line.
+   * Never called by gameplay; the side quest's own interactions still use real input.
+   */
+  debugSolve(ids: readonly string[]): void {
+    for (const id of ids) {
+      if (!this.puzzles.has(id) || this.state.hasSolvedPuzzle(id)) continue;
+      this.state.solvePuzzle(id, false);
+      const definition = this.puzzles.get(id);
+      definition?.onSolve?.({ state: this.state, progress: this.state.current.progress });
+    }
+    this.updateTask();
+    this.state.save('manual');
+  }
+
+  private updateTask(): void {
+    const stage = this.active;
+    this.progress.setMainline(stage?.id ?? 'complete', false);
+    if (stage) this.logs.add({ id: `task:${stage.id}`, category: 'task', title: stage.title, text: stage.goal, area: stage.area }, false);
+  }
+}

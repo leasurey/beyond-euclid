@@ -604,14 +604,17 @@ export function buildTwistedCorridorTopology(): TopologySpace {
   const rooms: RoomDef[] = [
     { id: 'C', name: '回环走廊', label: 'TWISTED CORRIDOR', size: [width, height, length], accent: '#7fc59a', floor: '#232a26' },
   ];
-  const door: DoorwaySpec = { wall: 'S', u: 0, v: EYE_HEIGHT, width: 3, height: 2.6 };
+  // The doorway is a SQUARE (3 x 3) on purpose: the gluing rolls the passage by 90°
+  // about the travel axis, and only a square opening is mapped onto itself by that
+  // rotation (a 3 x 2.6 rectangle would emerge as 2.6 x 3 — a seam mismatch).
+  const door: DoorwaySpec = { wall: 'S', u: 0, v: EYE_HEIGHT, width: 3, height: 3 };
   const portals: PortalDef[] = [
     {
       id: 'twist',
       from: 'C',
       to: 'C',
       fromDoor: door,
-      toDoor: { wall: 'N', u: 0, v: EYE_HEIGHT, width: 3, height: 2.6 },
+      toDoor: { wall: 'N', u: 0, v: EYE_HEIGHT, width: 3, height: 3 },
       twist: Math.PI / 2,
       preserveView: true,
       label: '扭转门（90°）',

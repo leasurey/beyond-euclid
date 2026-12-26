@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import { boot, goto, pose, st, waitArea, waitObserving, watchErrors } from './helpers';
 
-const SHOTS = 'bohr/qa/e2e';
+const SHOTS = process.env.E2E_SHOTS ?? 'bohr/qa/e2e';
 fs.mkdirSync(SHOTS, { recursive: true });
 
 test.describe('mobile (touch) — ?touch=1 forces the touch UI', () => {

@@ -3,6 +3,11 @@ import { Engine, webglSupported, type EngineStats } from '../core/Engine';
 import { ExplorationLog } from '../core/ExplorationLog';
 import { Input } from '../core/Input';
 import type { Actions, AreaId, FrameOutput } from '../core/types';
+import { Expedition } from '../game/Expedition';
+import { GameState } from '../game/GameState';
+import { InteractionSystem } from '../game/InteractionSystem';
+import { CONSOLE_ORDER } from '../game/Survey';
+import type { PlayerPose, PuzzleEvent, SaveReason } from '../game/types';
 import { UI } from '../ui/UI';
 import { AREAS, AREA_ORDER } from '../worlds/areas';
 import { FourDWorld } from '../worlds/FourDWorld';
@@ -41,6 +46,11 @@ export class App implements WorldHost {
   private pauseOpenedAt = 0;
   private frameCount = 0;
   private startAreaArg: AreaId | null = null;
+  private readonly game = new GameState();
+  private readonly expedition = new Expedition(this.game);
+  private readonly interaction = new InteractionSystem();
+  private canContinue = false;
+  private activeSeconds = 0;
 
   constructor(canvas: HTMLCanvasElement, root: HTMLElement, params: URLSearchParams) {
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -50,13 +60,36 @@ export class App implements WorldHost {
     if (areaParam && (AREA_ORDER as string[]).includes(areaParam)) this.startAreaArg = areaParam as AreaId;
 
     this.log = new ExplorationLog();
+    const saved = this.game.current;
+    this.canContinue = !this.game.saves.lastError && (this.game.saves.hasSave() || this.game.saves.lastReason !== null);
+    this.game.capture = (data) => {
+      if (this.world && this.worldId === data.area) {
+        data.player.pose = this.world.capturePose();
+        data.timers.explorationSeconds = this.activeSeconds;
+      }
+    };
     this.audio = new AudioEngine();
     this.engine = new Engine(canvas);
-    if (params.get('quality') === 'low') this.qualitySetting = 'low';
+    if ((params.get('quality') ?? saved.settings.quality) === 'low') this.qualitySetting = 'low';
     this.engine.setQuality(this.qualitySetting);
     this.input = new Input(canvas, () => this.touch);
+    this.input.setEnabled(false);
     this.ui = new UI(root, {
-      onStart: () => void this.start(),
+      onNewGame: () => void this.start(false),
+      onCampaign: () => void this.start(false, true),
+      onSurvey: (code) => this.input.triggerSurvey(code),
+      onContinue: () => void this.start(true),
+      onPause: () => this.openPause(),
+      onSaveGame: () => {
+        this.saveProgress('manual');
+        this.ui.saveFeedback(this.game.saves.stored);
+      },
+      onReturnToMenu: () => this.returnToMenu(),
+      onHint: () => {
+        const task = this.taskId;
+        if (task) this.expedition.hints.request(task);
+        this.refreshTask();
+      },
       onResume: () => this.resume(),
       onToggleObservation: () => this.toggleObservation(),
       onOpenLog: () => this.openLog(),
@@ -64,21 +97,35 @@ export class App implements WorldHost {
       onQuality: (q) => this.setQuality(q),
       onSensitivity: (v) => {
         this.input.sensitivity = v;
+        this.setting('sensitivity', v);
       },
-      onVolume: (v) => this.audio.setVolume(v),
-      onMute: (m) => this.audio.setMuted(m),
+      onVolume: (v) => {
+        this.audio.setVolume(v);
+        this.setting('volume', v);
+      },
+      onMute: (m) => {
+        this.audio.setMuted(m);
+        this.setting('muted', m);
+      },
       onResetLog: () => {
         this.log.reset();
-        this.ui.toast('本机探索记录已重置', 'info');
-        this.ui.resetObservationCache();
+        this.game.reset();
+        this.canContinue = false;
+        this.qualitySetting = params.get('quality') === 'low' ? 'low' : 'high';
+        this.engine.setQuality(this.qualitySetting);
+        this.ui.setSaveAvailable(false);
+        this.applySettings();
+        if (!this.game.saves.stored) this.ui.showError('无法清除浏览器存档，请检查本机存储权限。');
       },
       onJoystick: (x, y) => this.input.setTouchMove(x, y),
       onInteract: () => this.input.triggerInteract(),
       onLookTouch: (dx, dy) => this.input.addLook(dx, dy),
       onLogClose: () => this.onLogClosed(),
+      onEndingContinue: () => this.closeEnding(),
     });
     this.ui.setTouchMode(this.touch);
-    this.ui.setQuality(this.qualitySetting);
+    this.ui.setSaveAvailable(this.canContinue, this.game.saves.lastError);
+    this.applySettings();
 
     this.engine.onStats = (s) => {
       this.stats = s;
@@ -96,8 +143,9 @@ export class App implements WorldHost {
     };
     window.addEventListener('resize', () => this.onResize());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.log.flush();
+      if (document.hidden) this.saveProgress('interval');
     });
+    window.addEventListener('pagehide', () => this.saveProgress('interval'));
     this.engine.start((dt, time) => this.frame(dt, time));
   }
 
@@ -109,10 +157,62 @@ export class App implements WorldHost {
 
   discover(id: string, title: string): void {
     if (!this.worldId) return;
-    if (this.log.discover(id, this.worldId, title)) {
+    this.log.discover(id, this.worldId, title);
+    if (!this.expedition.discoveries.has(id) && this.expedition.discoveries.discover(id, { area: this.worldId, title }).firstTime) {
       this.ui.toast(`发现 · ${title}`, 'discovery', 4200);
       this.audio.chime();
     }
+  }
+
+  get taskId(): string | undefined {
+    // Area side quest first; while the main line runs its stage stays visible even from
+    // another area (e.g. "report" is shown in 01 so the visitor knows to carry it back).
+    return this.worldId
+      ? (this.expedition.activeFor(this.worldId) ?? this.expedition.active)?.id
+      : this.expedition.active?.id;
+  }
+
+  get campaign(): boolean {
+    return this.game.campaign;
+  }
+
+  get signals(): number {
+    return this.game.signals;
+  }
+
+  sideProgress(id: string): number {
+    return this.game.sideProgress(id);
+  }
+
+  lockReason(area: AreaId): string | null {
+    return this.expedition.lockReason(area);
+  }
+
+  submit(event: PuzzleEvent): void {
+    if (!this.worldId) return;
+    const title = (this.expedition.activeFor(this.worldId) ?? this.expedition.active)?.title;
+    const result = this.expedition.submit(this.worldId, event);
+    if (result?.solved) {
+      this.refreshTask();
+      const complete = this.expedition.complete;
+      const feedback = result.id === 'calibrate' ? '回波锁定 · 02 归返之境已开放' : `完成 · ${title}`;
+      const tail = complete && !this.taskId ? ' · 研究任务已全部归档' : '';
+      this.ui.toast(feedback + tail, 'discovery');
+      this.audio.chime();
+      if (result.id === 'core-ignite') this.openEnding();
+    } else if (result?.feedback) {
+      this.ui.toast(result.feedback);
+      if (result.progress) this.audio.chime();
+    }
+  }
+
+  private refreshTask(): void {
+    if (!this.worldId) return;
+    // Side quests (02 research stages) are active only after the main line; show their goal and hints too.
+    const stage = this.expedition.activeFor(this.worldId) ?? this.expedition.active;
+    const used = stage ? this.expedition.hints.usedLevel(stage.id) ?? 0 : 0;
+    this.ui.setObjective(this.expedition.objective(this.worldId));
+    this.ui.setTask(stage?.goal ?? '双曲测距报告已归档，可继续探索所有区域。', stage ? Object.values(stage.hints).slice(0, used) : [], !!stage);
   }
 
   gotoArea(area: AreaId): Promise<void> {
@@ -170,15 +270,63 @@ export class App implements WorldHost {
 
   /* ---------------------------------------------------------------- lifecycle */
 
-  private async start(): Promise<void> {
-    if (this.started) return;
+  private setting(key: string, value: number | string | boolean): void {
+    this.game.setSetting(key, value, this.canContinue);
+  }
+
+  private applySettings(): void {
+    const settings = this.game.current.settings;
+    const sensitivity = typeof settings.sensitivity === 'number' ? Math.min(2, Math.max(0.4, settings.sensitivity)) : 1;
+    const volume = typeof settings.volume === 'number' ? Math.min(1, Math.max(0, settings.volume)) : 0.6;
+    this.input.sensitivity = sensitivity;
+    this.audio.setVolume(volume);
+    this.audio.setMuted(settings.muted === true);
+    this.ui.setQuality(this.qualitySetting);
+    this.ui.setSensitivity(sensitivity);
+    this.ui.setVolume(volume);
+    this.ui.setMuted(settings.muted === true);
+  }
+
+  private saveProgress(reason: SaveReason): void {
+    this.log.flush();
+    if (this.started && this.world && !this.transitioning) this.game.save(reason);
+  }
+
+  private returnToMenu(): void {
+    if (this.transitioning || !this.started) return;
+    this.saveProgress('manual');
+    this.started = false;
+    this.input.setEnabled(false);
+    this.input.exitLock();
+    this.cursorMode = false;
+    this.input.setCursorMode(false);
+    this.input.clearEdges();
+    this.setObserving(false);
+    this.world?.dispose();
+    this.world = null;
+    this.worldId = null;
+    this.lastObservation = null;
+    delete document.body.dataset.area;
+    this.ui.showEntryMenu();
+    this.ui.setSaveAvailable(true);
+    if (!this.game.saves.stored) this.ui.showError('无法写入本机。仍可继续，关闭页面后本次进度会丢失。');
+  }
+
+  private async start(resume: boolean, campaign = false): Promise<void> {
+    if (this.started || (resume && !this.canContinue)) return;
+    if (!resume && (this.canContinue || this.game.saves.lastError) && !window.confirm('开始新游戏将覆盖当前任务与位置，保留到访记录。确定继续吗？')) return;
+    const data = resume ? this.game.current : this.game.newGame(campaign);
+    this.activeSeconds = data.timers.explorationSeconds ?? 0;
+    this.canContinue = true;
     this.started = true;
     void this.audio.start();
     this.ui.hideEntry();
     this.ui.setHudVisible(true);
-    const target = this.startAreaArg ?? 'nexus';
+    const requested = resume ? data.area : campaign ? 'nexus' : this.startAreaArg ?? 'nexus';
+    const target = this.lockReason(requested) ? 'nexus' : requested;
     this.startAreaArg = null;
-    await this.gotoAreaImpl(target, true);
+    await this.gotoAreaImpl(target, true, resume && target === data.area ? data.player.pose : undefined);
+    if (!this.game.saves.stored) this.ui.toast('浏览器无法保存进度，关闭页面后本次探索会丢失。', 'info', 6000);
   }
 
   private createWorld(id: AreaId): World {
@@ -200,14 +348,23 @@ export class App implements WorldHost {
     }
   }
 
-  private async gotoAreaImpl(id: AreaId, instant = false): Promise<void> {
-    if (this.transitioning) return;
+  private async gotoAreaImpl(id: AreaId, instant = false, restored?: PlayerPose): Promise<void> {
+    if (this.transitioning || !this.started) return;
     if (this.worldId === id && this.world) return;
+    const locked = this.lockReason(id);
+    if (locked) {
+      this.ui.toast(locked);
+      return;
+    }
+    this.saveProgress('area-change');
     this.transitioning = true;
     this.ui.setPrompt(null);
+    this.ui.setSurvey();
     this.ui.hideError();
     this.input.exitLock();
     this.input.setEnabled(false);
+    this.cursorMode = false;
+    this.input.setCursorMode(false);
     this.input.setTouchMove(0, 0);
     this.input.clearEdges();
     const info = AREAS[id];
@@ -229,7 +386,9 @@ export class App implements WorldHost {
     const world = this.createWorld(id);
     try {
       await world.build((p, label) => this.ui.setLoading(p, label));
+      if (restored) world.restorePose(restored);
     } catch (err) {
+      world.dispose();
       console.error('World build failed', err);
       this.ui.showError(`空间构建失败：${(err as Error).message}`, { label: '返回枢纽', run: () => void this.gotoAreaImpl('nexus', true) });
       this.ui.endLoading();
@@ -243,12 +402,15 @@ export class App implements WorldHost {
     this.lastObservation = null;
     this.obsTimer = 1;
     this.log.visit(id);
+    this.expedition.enter(id);
+    this.refreshTask();
     this.audio.setArea(id);
     world.onEnter();
     this.ui.endLoading();
     this.ui.setFade(info.backdrop, false);
     if (this.observing) this.ui.setObservationOpen(true);
     await wait(instant ? 60 : 320);
+    this.input.clearEdges();
     this.input.setEnabled(true);
     this.transitioning = false;
     // expose for debugging / tests
@@ -286,12 +448,15 @@ export class App implements WorldHost {
     if (!this.touch && !this.cursorMode) this.input.requestLock();
   }
 
-  private openLog(): void {
+  openLog(): void {
+    if (this.transitioning) return;
     this.input.setEnabled(false);
-    this.input.exitLock();
+    this.input.setTouchMove(0, 0);
+    this.input.clearEdges();
     this.ui.setPrompt(null);
     this.log.flush();
-    this.ui.openLog(this.log);
+    this.ui.openLog(this.log, this.expedition.logs.list(), this.started);
+    this.input.exitLock();
   }
 
   private onLogClosed(): void {
@@ -303,7 +468,39 @@ export class App implements WorldHost {
     }
   }
 
+  /** The geometric core has started: show the research-complete screen as a modal. */
+  private openEnding(): void {
+    const progress = this.game.current.progress;
+    const summary = this.log.summary();
+    this.ui.setPrompt(null);
+    this.input.setEnabled(false);
+    this.input.setTouchMove(0, 0);
+    this.input.clearEdges();
+    this.input.exitLock();
+    this.log.flush();
+    this.ui.showEnding([
+      { value: `${progress.solvedPuzzles.length}`, label: '已归档研究任务' },
+      { value: `${summary.visited} / ${summary.totalAreas}`, label: '已到访空间' },
+      { value: `${progress.discoveries.length}`, label: '已发现结构' },
+      { value: `${Object.keys(progress.hintsUsed).length}`, label: '使用提示的任务' },
+    ]);
+  }
+
+  private closeEnding(): void {
+    if (!this.ui.isEndingOpen) return;
+    this.ui.hideEnding();
+    if (this.started && !this.transitioning) {
+      this.input.setEnabled(true);
+      this.input.clearEdges();
+      if (!this.touch && !this.cursorMode) this.input.requestLock();
+    }
+  }
+
   private onEscape(): void {
+    if (this.ui.isEndingOpen) {
+      this.closeEnding();
+      return;
+    }
     if (this.ui.isLogOpen) {
       this.ui.dismissLog();
       return;
@@ -328,6 +525,7 @@ export class App implements WorldHost {
 
   setQuality(q: 'high' | 'low'): void {
     this.qualitySetting = q;
+    this.setting('quality', q);
     this.engine.setQuality(q);
     this.ui.setQuality(q);
     this.ui.toast(q === 'low' ? '画质：低（降低分辨率，适合移动设备）· 进入空间后重新生成细节' : '画质：高（自适应分辨率，目标 60 FPS）', 'info', 2600);
@@ -348,10 +546,14 @@ export class App implements WorldHost {
 
   private frame(dt: number, time: number): void {
     this.frameCount++;
-    if (!this.started || !this.world || this.transitioning) return;
+    if (!this.started) {
+      if (this.input.consume('Escape')) this.ui.dismissEntryPanel();
+      return;
+    }
+    if (!this.world || this.transitioning) return;
     if (this.input.consume('Escape')) this.onEscape();
     if (!this.ui.isPauseOpen && !this.ui.isLogOpen && this.input.consume('Tab')) this.toggleObservation();
-    const modal = this.ui.isPauseOpen || this.ui.isLogOpen;
+    const modal = this.ui.isPauseOpen || this.ui.isLogOpen || this.ui.isEndingOpen;
     if (modal) {
       this.input.consumeLook();
       this.engine.render(this.world.scene, this.world.camera);
@@ -359,20 +561,41 @@ export class App implements WorldHost {
     }
     const snap = this.input.snapshot();
     const look = this.input.consumeLook();
-    const actions: Actions = { interact: this.input.consume('KeyE') };
+    const key = CONSOLE_ORDER.map((_, index) => this.input.consume(`Digit${index + 1}`)).indexOf(true);
+    const picking = key >= 0 && ((this.taskId === 'triangulate' && this.worldId === 'expanding')
+      || (this.taskId === 'sphere-choice' && this.worldId === 'return'));
+    // The 300 ms cooldown protects E from double taps. Digit choices are a different control:
+    // an explicit 1/2/3 key press must never be swallowed just because it followed another one
+    // quickly (e.g. retrying a wrong gate within 300 ms).
+    const ePressed = this.interaction.consume(this.input.consume('KeyE'), performance.now());
+    const pressed = ePressed || picking;
+    const actions: Actions = {
+      interact: ePressed && !this.world.interactables,
+      signal: picking ? (this.taskId === 'triangulate' ? CONSOLE_ORDER[key] : key) : undefined,
+      orient: this.input.consume('KeyQ'),
+    };
     let out: FrameOutput;
     try {
       out = this.world.update(dt, snap, look, actions, time);
+      const focus = this.world.interactables && this.interaction.nearest(this.world.interactables);
+      if (focus) {
+        out.prompt = focus.prompt();
+        if (pressed && !picking) focus.onInteract();
+      }
     } catch (err) {
       console.error('World update failed', err);
       this.ui.showError(`运行错误：${(err as Error).message}`, { label: '返回枢纽', run: () => void this.gotoAreaImpl('nexus', true) });
       this.transitioning = false;
       return;
     }
+    if (this.transitioning || this.ui.isLogOpen || this.ui.isEndingOpen) return;
     this.lastObservation = out;
+    this.ui.setSurvey(out.survey);
     this.ui.setPrompt(out.prompt);
     this.ui.setReticleHot(Boolean(out.prompt));
     this.log.tick(dt);
+    this.activeSeconds += dt;
+    this.game.tick(dt * 1000);
     this.obsTimer += dt;
     if (this.obsTimer >= 0.1) {
       this.obsTimer = 0;
@@ -395,6 +618,9 @@ export class App implements WorldHost {
       state: () => ({
         area: this.worldId,
         started: this.started,
+        task: this.taskId ?? 'complete',
+        campaign: this.campaign,
+        signals: this.signals,
         observing: this.observing,
         paused: this.ui.isPauseOpen,
         logOpen: this.ui.isLogOpen,
@@ -423,6 +649,8 @@ export class App implements WorldHost {
       log: () => this.log.exportJson(),
       resetLog: () => this.log.reset(),
       rendererInfo: () => ({ ...this.stats }),
+      /** Test-only: settle stages through the normal settlement path (campaign fixtures). */
+      debugGrant: (ids: string[]) => this.expedition.debugSolve(ids),
     };
   }
 }
@@ -438,7 +666,7 @@ export function boot(): void {
     div.style.cssText =
       'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:40px;text-align:center;font-size:15px;line-height:1.8;color:#f3f1ed;background:#07080b;pointer-events:auto';
     div.innerHTML =
-      'BEYOND EUCLID 需要 WebGL 才能运行。<br/>请使用最新版 Chrome、Edge 或 Safari，并在浏览器设置中启用硬件加速 / WebGL。';
+      'BEYOND EUCLID 需要 WebGL 2 才能运行。<br/>当前浏览器或设备没有提供可用的 WebGL 2 上下文。<br/>请使用最新版 Chrome、Edge、Firefox 或 Safari，并在浏览器设置中启用硬件加速；<br/>远程桌面、虚拟机或禁用了 GPU 的环境可能无法创建 WebGL 2 上下文。';
     root.appendChild(div);
     return;
   }

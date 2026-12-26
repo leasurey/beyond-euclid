@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { Interactable, PlayerPose } from '../game/types';
+import { readFrame } from './frames';
 import { SphericalSpace, buildSixHundredCell, tetrahedralTriangle } from '../geometry/SphericalSpace';
 import {
   add4,
@@ -17,6 +19,8 @@ import {
   type Vec4,
 } from '../geometry/linalg';
 import { disposeScene } from '../core/dispose';
+import { TubeBuffer } from '../core/TubeBuffer';
+import { SphericalLoopTracker } from '../geometry/SphericalLoop';
 import { MeshBuilder, addBox, mixRgb, s3Placer, type RGB } from '../core/MeshBuilder';
 import { createSpaceBasicMaterial, createSpaceStandardMaterial, createSpaceUniforms, setSpaceView, type SpaceUniforms } from '../core/SpaceMaterial';
 import type { Actions, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
@@ -36,6 +40,9 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 const mat3Of = (m: Mat4): Mat3 => [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
 const LIGHT: Vec3 = norm3([0.36, 0.78, 0.42]);
 const RIM: Vec3 = norm3([-0.5, -0.32, -0.8]);
+/** Order walked on the great circle: π/2 → π (antipode) → 3π/2 → 2π (start). */
+const STATION_ORDER = [1, 2, 3, 0];
+const STATION_LABEL = ['2π（出发点）', 'π/2', 'π（对跖点）', '3π/2'];
 
 /**
  * 02 THE RETURN — three-dimensional sphere S^3 (K = +1, R = 1).
@@ -71,6 +78,8 @@ export class SphericalWorld implements World {
   private observing = false;
   private overlayGeo: THREE.Mesh | null = null;
   private overlayMarker: THREE.Mesh | null = null;
+  private overlayTube: TubeBuffer | null = null;
+  private loopTracker = new SphericalLoopTracker();
   private sun: THREE.DirectionalLight | null = null;
   private rim: THREE.DirectionalLight | null = null;
   private promptText: string | null = null;
@@ -78,6 +87,103 @@ export class SphericalWorld implements World {
   private gateDiscovered = false;
   private travelDir = 0;
   private tri = { sum: 0, area: 0 };
+
+  /* ---- 02 research side quest: stations on the great circle, loop anchor, antipodal gates ---- */
+  /** Stations indexed as the stage expects: 0 = s=2π (start), 1 = π/2, 2 = π (antipode), 3 = 3π/2. */
+  private stationPoints: Vec4[] = [];
+  private antipode: Vec4 = [0, 0, -1, 0];
+  private choicePoints: Vec4[] = [];
+  private choiceMeshes: THREE.Mesh[] = [];
+  private anchorPlaced = false;
+  private anchorMesh: THREE.Mesh | null = null;
+
+  readonly interactables: Interactable[] = [
+    {
+      id: 'station',
+      radius: 0.34,
+      distance: () => {
+        const i = this.nextStation();
+        return i < 0 || !this.stationPoints[i] ? Infinity : this.S.distance(this.p, this.stationPoints[i]);
+      },
+      enabled: () => this.nextStation() >= 0,
+      prompt: () => `记录路标 · s = ${STATION_LABEL[this.nextStation()]} · 按 E`,
+      onInteract: () => this.recordStation(),
+    },
+    {
+      id: 'loop-anchor',
+      // After a 2π walk the visitor still coasts before stopping; the anchor is accepted
+      // within 1.2 rad of the start ring (the closure itself was already measured by the tracker).
+      radius: 1.2,
+      distance: () => this.S.distance(this.p, this.spawn),
+      enabled: () => this.host.taskId === 'sphere-loop' && this.loopDiscovered && !this.anchorPlaced,
+      prompt: () => '放置回路锚 · 锚定闭合大圆',
+      onInteract: () => this.placeAnchor(),
+    },
+    {
+      id: 'choice',
+      radius: 0.36,
+      distance: () => Math.min(...this.choicePoints.map((q) => this.S.distance(this.p, q))),
+      enabled: () => this.host.taskId === 'sphere-choice',
+      prompt: () => `选择方向门 ${this.nearestChoice() + 1} · 按 E`,
+      onInteract: () => this.pickChoice(this.nearestChoice()),
+    },
+    {
+      id: 'gate',
+      radius: 0.42,
+      distance: () => this.S.distance(this.p, this.spawn),
+      // While the two start-ring tasks run, the gate stays silent so E belongs to the task.
+      enabled: () => !['sphere-route', 'sphere-loop'].includes(this.host.taskId ?? ''),
+      prompt: () => '返回枢纽 · THE NEXUS',
+      onInteract: () => this.host.gotoArea('nexus'),
+    },
+  ];
+
+  /** Index of the station the stage currently expects (the sequence is walked on the great circle). */
+  private nextStation(): number {
+    if (this.host.taskId !== 'sphere-route') return -1;
+    return STATION_ORDER[this.host.sideProgress('sphere-route')] ?? -1;
+  }
+
+  private recordStation(): void {
+    const i = this.nextStation();
+    if (i < 0) return;
+    this.host.submit({ type: 'sphere-marker', index: i });
+  }
+
+  private placeAnchor(): void {
+    if (this.anchorPlaced || !this.loopDiscovered) return;
+    this.anchorPlaced = true;
+    if (this.anchorMesh) this.anchorMesh.visible = true;
+    this.host.chime();
+    // The tracker only sets loopDiscovered after the whole great circle was walked with the
+    // frame aligned on arrival, so this reports a measured closure, not a proximity guess.
+    this.host.submit({ type: 'sphere-loop', closed: true, frameAligned: true });
+  }
+
+  private nearestChoice(): number {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < this.choicePoints.length; i++) {
+      const d = this.S.distance(this.p, this.choicePoints[i]);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Choose one of the three direction gates at the antipode.
+   * `onGreatCircle` is measured here: the observer must stand at the antipode (<= 0.6) and
+   * gate 1 is the one whose direction is the tangent of the original great circle.
+   */
+  private pickChoice(choice: number): void {
+    if (this.host.taskId !== 'sphere-choice') return;
+    if (!(Number.isInteger(choice) && choice >= 0 && choice < 3)) return;
+    const atAntipode = this.S.distance(this.p, this.antipode) <= 0.6;
+    this.host.submit({ type: 'sphere-choice', choice, atAntipode, onGreatCircle: atAntipode && choice === 0 });
+  }
 
   constructor(private readonly host: WorldHost) {
     this.camera = new THREE.PerspectiveCamera(80, window.innerWidth / Math.max(1, window.innerHeight), 0.015, 40);
@@ -105,6 +211,7 @@ export class SphericalWorld implements World {
     this.velS = 0;
     this.loopDiscovered = false;
     this.gateDiscovered = false;
+    this.loopTracker.reset();
 
     progress(0.12, '构造 600-cell（120 顶点 / 720 棱）…');
     const cell = buildSixHundredCell();
@@ -329,9 +436,71 @@ export class SphericalWorld implements World {
       },
     ];
 
+    /* ---------------- research side quest geometry (world chart, conformal sizes) ---------------- */
+    const ant = pathPoint(Math.PI);
+    this.antipode = ant;
+    this.stationPoints = [this.spawn, pathPoint(Math.PI / 2), ant, pathPoint((3 * Math.PI) / 2)];
+    const tAnt = norm4(add4(scale4(this.spawn, -Math.sin(Math.PI)), scale4(this.f, Math.cos(Math.PI))));
+    const rAnt = norm4(S.transportVector(this.r, this.spawn, ant));
+    const uAnt = norm4(S.transportVector(this.u, this.spawn, ant));
+    const ringAt = (mb: MeshBuilder, center: Vec4, e1: Vec4, e2: Vec4, rho: number, tube: number, color: RGB): void => {
+      const pts: Vec3[] = [];
+      const n = 28;
+      for (let k = 0; k <= n; k++) {
+        const a = (2 * Math.PI * k) / n;
+        const q = add4(
+          scale4(center, Math.cos(rho)),
+          scale4(add4(scale4(e1, Math.cos(a)), scale4(e2, Math.sin(a))), Math.sin(rho)),
+        );
+        pts.push(chartOf(q));
+      }
+      mb.tube(pts, (k) => chartRadius(pts[k], tube), 5, color, color);
+    };
+    const uiBasic = (mb: MeshBuilder, opacity = 1): THREE.Mesh => {
+      const mesh = new THREE.Mesh(mb.build(), createSpaceBasicMaterial(this.uniforms, { vertexColors: true, toneMapped: false, transparent: opacity < 1, opacity }));
+      scene.add(mesh);
+      return mesh;
+    };
+    // station s = π: the only milestone without an existing ring around the great circle
+    const mbStation = new MeshBuilder();
+    ringAt(mbStation, ant, rAnt, uAnt, 0.16, 0.022, [0.78, 0.68, 1.0]);
+    uiBasic(mbStation);
+
+    // three direction gates around the antipode. Gate 1 (index 0) keeps the great circle's
+    // tangent direction; gates 2 and 3 are rolled 72° to either side in the t–r plane.
+    this.choicePoints = [];
+    for (let i = 0; i < 3; i++) {
+      const angle = i === 0 ? 0 : i === 1 ? 1.26 : -1.26;
+      const dir = norm4(add4(scale4(tAnt, Math.cos(angle)), scale4(rAnt, Math.sin(angle))));
+      const side = norm4(add4(scale4(tAnt, -Math.sin(angle)), scale4(rAnt, Math.cos(angle))));
+      const center = S.exp(ant, dir, 0.46);
+      this.choicePoints.push(center);
+      const e1 = norm4(S.transportVector(side, ant, center));
+      const e2 = norm4(S.transportVector(uAnt, ant, center));
+      const mbGate = new MeshBuilder();
+      ringAt(mbGate, center, e1, e2, 0.13, 0.024, [0.62, 0.86, 1.0]);
+      const c = chartOf(center);
+      mbGate.octa(c, Math.max(chartRadius(c, 0.06), 0.0009), [0.9, 0.96, 1.0]);
+      const mesh = uiBasic(mbGate);
+      mesh.visible = false;
+      this.choiceMeshes.push(mesh);
+    }
+
+    // loop anchor at the start ring (revealed once the closed great circle has been walked)
+    const mbAnchor = new MeshBuilder();
+    ringAt(mbAnchor, this.spawn, this.r, this.u, 0.33, 0.03, [1.0, 0.82, 0.52]);
+    const topOfAnchor = add4(scale4(this.spawn, Math.cos(0.55)), scale4(this.u, Math.sin(0.55)));
+    const ta = chartOf(topOfAnchor);
+    mbAnchor.octa(ta, Math.max(chartRadius(ta, 0.085), 0.0012), [1.0, 0.86, 0.58]);
+    this.anchorMesh = uiBasic(mbAnchor);
+    this.anchorMesh.visible = false;
+
     // observation-mode overlay (already in view-chart coordinates: camera is fixed at the origin)
+    // The tube geometry has a fixed topology (37 rings x 4 sides) and is rewritten in place
+    // every frame — no BufferGeometry is created or disposed while observing.
+    this.overlayTube = new TubeBuffer(SphericalWorld.OVERLAY_RINGS, 4);
     this.overlayGeo = new THREE.Mesh(
-      new THREE.BufferGeometry(),
+      this.overlayTube.geometry,
       new THREE.MeshBasicMaterial({ color: 0xffd08a, toneMapped: false, fog: false, transparent: true, opacity: 0.98 }),
     );
     this.overlayGeo.frustumCulled = false;
@@ -409,40 +578,29 @@ export class SphericalWorld implements World {
     return aligned ?? nearest;
   }
 
-  /** Build the observation geodesic and marker directly in view-chart coordinates. */
+  /** Number of rings (samples) of the reusable observation tube. */
+  private static readonly OVERLAY_RINGS = 37;
+
+  /**
+   * Update the observation geodesic and marker directly in view-chart coordinates.
+   * The tube writes into its existing vertex buffer (TubeBuffer); the marker keeps
+   * its single reusable OctahedronGeometry.
+   */
   private rebuildOverlay(R: Mat4, tgt: Target): void {
     const S = this.S;
+    if (!this.overlayGeo || !this.overlayTube) return;
     const geo = S.geodesic(this.p, tgt.point);
-    const seg = 36;
-    const mb = new MeshBuilder();
-    const pts: Vec3[] = [];
-    for (let k = 0; k <= seg; k++) {
-      const q = mulMat4Vec(R, geo.at((geo.length * k) / seg));
+    const rings = SphericalWorld.OVERLAY_RINGS;
+    const pts: (Vec3 | null)[] = [];
+    for (let k = 0; k < rings; k++) {
+      const q = mulMat4Vec(R, geo.at((geo.length * k) / (rings - 1)));
       const u = S.project(q);
-      pts.push(u);
-    }
-    // chart radius grows as (1 + r^2) / 2 toward the antipode; clip very long tails
-    // and skip the first part right at the eye so the guide never covers the view
-    const clipped: Vec3[] = [];
-    for (const u of pts) {
       const r = len3(u);
-      if (!Number.isFinite(r) || r > 7) break;
-      if (r < 0.22) continue;
-      clipped.push(u);
+      // skip the part right at the eye (r < 0.22) and clip very long tails (r > 7, toward the antipode)
+      pts.push(Number.isFinite(r) && r >= 0.22 && r <= 7 ? u : null);
     }
-    if (clipped.length >= 2) {
-      mb.tube(
-        clipped,
-        (k) => Math.max(0.005, (0.013 * (1 + len3(clipped[k]) * len3(clipped[k]))) / 2),
-        4,
-        [1, 0.82, 0.52],
-        [1, 0.82, 0.52],
-      );
-    }
-    const old = this.overlayGeo!.geometry;
-    this.overlayGeo!.geometry = mb.build();
-    old.dispose();
-    this.overlayGeo!.visible = clipped.length >= 2;
+    const valid = this.overlayTube.update(pts, (_i, p) => Math.max(0.005, (0.013 * (1 + len3(p) * len3(p))) / 2));
+    this.overlayGeo.visible = valid >= 2;
     // target marker
     const qm = mulMat4Vec(R, tgt.point);
     const um = S.project(qm);
@@ -477,6 +635,7 @@ export class SphericalWorld implements World {
     const cp = Math.cos(this.pitch);
     const sp = Math.sin(this.pitch);
     const forward = add4(scale4(this.f, cp), scale4(this.u, sp));
+    const pBefore: Vec4 = [this.p[0], this.p[1], this.p[2], this.p[3]];
     const stepF = this.velF * dt;
     const stepS = this.velS * dt;
     if (Math.abs(stepF) > 1e-9) {
@@ -496,6 +655,9 @@ export class SphericalWorld implements World {
       this.p = pNew;
       this.travel += Math.abs(stepS);
     }
+    // feed the integrated step to the closed-geodesic validator (great-circle plane,
+    // net signed turn, monotone travel, return to start, parallel-transported frame)
+    if (S.distance(pBefore, this.p) > 1e-12) this.loopTracker.add(pBefore, this.p, this.f);
     const speedNow = Math.hypot(this.velF, this.velS);
     if (speedNow > 0.2) {
       this.stepDist += speedNow * dt;
@@ -529,10 +691,10 @@ export class SphericalWorld implements World {
         this.host.discover(t.discovery.id, t.discovery.title);
       }
     }
-    if (!this.loopDiscovered && this.travel > 5.6 && dSpawn < 0.3) {
+    if (!this.loopDiscovered && this.loopTracker.closed) {
       this.loopDiscovered = true;
-      this.host.discover('return-loop', '02 · 闭合测地线：沿大圆走过 2π 后回到出发点，方向与位置完全复原');
-      this.host.toast('闭合测地线完成：s = 2π，你回到了出发位置', 'discovery');
+      this.host.discover('return-loop', '02 · 闭合测地线：同一大圆上净转 360°，回到出发点且标架复原');
+      this.host.toast('闭合测地线完成：净转一周（s = 2π），位置与方向完全复原', 'discovery');
     }
 
     /* ---- target selection & overlays ---- */
@@ -553,13 +715,13 @@ export class SphericalWorld implements World {
     }
     void prevTarget;
 
-    /* ---- interaction: return gate ---- */
-    if (dSpawn < 0.42) {
-      this.promptText = '返回枢纽 · THE NEXUS';
-      if (actions.interact) this.host.gotoArea('nexus');
-    } else {
-      this.promptText = null;
-    }
+    /* ---- research side quest: digit choice at the antipode, gates and anchor ---- */
+    // The return gate itself is an Interactable now (App routes E through world.interactables).
+    this.promptText = null;
+    if (actions.signal !== undefined && this.host.taskId === 'sphere-choice') this.pickChoice(actions.signal);
+    const choosing = this.host.taskId === 'sphere-choice';
+    for (const m of this.choiceMeshes) m.visible = choosing;
+    if (this.anchorMesh) this.anchorMesh.visible = this.anchorPlaced;
 
     /* ---- readouts ---- */
     const chart = S.project(this.p);
@@ -597,13 +759,32 @@ export class SphericalWorld implements World {
         { label: '切向量', value: `v̂ = (${forward.map((v) => v.toFixed(4)).join(', ')})`, mono: true },
         { label: '累计行进', value: `s = ${this.travel.toFixed(3)}（沿测地线直行时，s = 2π ≈ 6.2832 即回到出发点${this.travelDir > 0 ? '' : '；倒走同样累积'}）` },
         { label: '测地线', value: '过观察点、沿 v̂ 的大圆；长度 = arccos⟨p, q⟩ ∈ [0, π]' },
-        { label: '封闭测地线', value: `当前沿大圆直行回到起点的剩余路程 ≈ ${Math.abs(2 * Math.PI - (dSpawn)) > 0 ? (2 * Math.PI - Math.min(2 * Math.PI, this.travel % (2 * Math.PI))).toFixed(3) : '0.000'}（到起点的球面距离 ${dSpawn.toFixed(3)}）` },
+        { label: '封闭测地线', value: `本圈净转角 ${((this.loopTracker.netAngle * 180) / Math.PI).toFixed(1)}°（满 ±360° 且回到起点、标架对齐才判定闭合）· 偏离大圆 ${((this.loopTracker.deviation * 180) / Math.PI).toFixed(2)}° · 累计行进 s = ${this.travel.toFixed(3)}` },
         { label: '600-cell', value: '120 顶点 · 720 棱 · 棱长角 π/5 = 36° · 每顶点 12 棱（{3,3,5}）' },
         { label: '球面三角', value: `内角和 ${this.tri.sum.toFixed(2)}°（欧氏 180°）· 面积 ${this.tri.area.toFixed(4)} R²（内角和 − π）`, mono: true },
       ],
       target: targetInfo,
     };
     return { observation, prompt: this.promptText };
+  }
+
+  capturePose(): PlayerPose {
+    return {
+      position: [this.p[0], this.p[1], this.p[2]], yaw: 0, pitch: this.pitch,
+      extra: { frame: [...this.p, ...this.f, ...this.u, ...this.r], travel: this.travel, loop: this.loopDiscovered, anchor: this.anchorPlaced, pass: this.loopTracker.snapshot() },
+    };
+  }
+
+  restorePose(pose: PlayerPose): void {
+    const frame = readFrame(pose.extra?.frame, false);
+    if (!frame) return;
+    [this.p, this.f, this.u, this.r] = frame;
+    this.pitch = pose.pitch;
+    if (typeof pose.extra?.travel === 'number') this.travel = pose.extra.travel;
+    this.loopDiscovered = pose.extra?.loop === true;
+    this.anchorPlaced = pose.extra?.anchor === true;
+    if (this.anchorMesh) this.anchorMesh.visible = this.anchorPlaced;
+    if (Array.isArray(pose.extra?.pass)) this.loopTracker.restore(pose.extra.pass, this.p);
   }
 
   debugPose(): Record<string, number | string> {
@@ -618,6 +799,9 @@ export class SphericalWorld implements World {
       toSpawn: this.S.distance(this.p, this.spawn),
       target: this.target?.id ?? 'none',
       loop: this.loopDiscovered ? 1 : 0,
+      side: this.host.sideProgress('sphere-route'),
+      anchor: this.anchorPlaced ? 1 : 0,
+      toAntipode: this.antipode ? this.S.distance(this.p, this.antipode) : 0,
     };
   }
 
@@ -655,6 +839,7 @@ export class SphericalWorld implements World {
       this.overlayGeo.geometry.dispose();
       this.overlayGeo = null;
     }
+    this.overlayTube = null;
     if (this.overlayMarker) {
       this.overlayMarker.geometry.dispose();
       this.overlayMarker = null;

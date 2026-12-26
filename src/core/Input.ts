@@ -50,6 +50,7 @@ export class Input {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
+    if (!this.enabled && code !== 'Escape') return;
     if (code === 'Tab') e.preventDefault();
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) e.preventDefault();
     if (e.repeat) return;
@@ -58,7 +59,6 @@ export class Input {
       this.edges.add('Escape');
       return;
     }
-    if (!this.enabled) return;
     this.keys.add(code);
     this.edges.add(code);
     this.onFirstInteract?.();
@@ -186,6 +186,10 @@ export class Input {
 
   triggerInteract(): void {
     if (this.enabled) this.edges.add('KeyE');
+  }
+
+  triggerSurvey(code: string): void {
+    if (this.enabled) this.edges.add(code);
   }
 
   consumeLook(): LookDelta {

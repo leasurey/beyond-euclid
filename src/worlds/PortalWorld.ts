@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PlayerPose } from '../game/types';
 import {
   EYE_HEIGHT,
   TopologySpace,
@@ -22,6 +23,9 @@ const hexRgb = (hex: string): RGB => {
   const n = parseInt(hex.replace('#', ''), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
+
+/** 03 research task → the doorway-loop length it requires, measured by `onParadoxCross`. */
+const PARADOX_TASK_LENGTH: Record<string, number> = { 'paradox-pair': 2, 'paradox-triple': 3, 'paradox-tour': 4 };
 
 /** wall side of a doorway from its travel direction (fwd points out of the room). */
 function wallSideOfDoor(d: Doorway): WallId {
@@ -611,6 +615,10 @@ export class PortalWorld implements World {
     for (let j = this.roomTrail.length - 3; j >= 0; j--) {
       if (this.roomTrail[j] === newRoom) {
         const len = this.roomTrail.length - 1 - j;
+        // report the closed loop before the one-time discoveries (a repeated loop still counts for tasks)
+        if (this.kind === 'paradox') {
+          this.submitParadoxCycle(len, this.roomTrail.slice(j, j + len), this.portalTrail.slice(j, j + len));
+        }
         if (len === 2) {
           const two = this.portalTrail.slice(j, j + 2);
           if (two[0] !== two[1]) {
@@ -642,6 +650,45 @@ export class PortalWorld implements World {
     }
   }
 
+  /**
+   * Feed a measured doorway loop to the active 03 research task. Only loops whose length
+   * is the one the task asks for are reported; room and portal counts come from the
+   * traversed trail, not from the topology's catalogue.
+   */
+  private submitParadoxCycle(length: number, rooms: string[], portals: string[]): void {
+    const expected = PARADOX_TASK_LENGTH[this.host.taskId ?? ''];
+    if (expected === undefined || expected !== length) return;
+    const distinctRooms = new Set(rooms).size;
+    const distinctPortals = new Set(portals).size;
+    this.host.submit({
+      type: 'paradox-cycle',
+      length,
+      rooms: distinctRooms,
+      portals: distinctPortals,
+      distinctRooms: distinctRooms === length,
+      distinctPortals: distinctPortals === length,
+      closedAt: this.roomId,
+    });
+  }
+
+  /**
+   * Feed the measured carried-frame angle to the active 05 research task.
+   * `order` is the lap count modulo 4 and `angleDeg` is the angle between the transported
+   * arrow and its initial direction — both derived from the live state, not from the task.
+   */
+  private submitCorridorHolonomy(): void {
+    const task = this.host.taskId;
+    if (task !== 'unbound-turn' && task !== 'unbound-closure') return;
+    const order = ((this.laps % 4) + 4) % 4;
+    const angleDeg = (Math.acos(clamp(dot3(this.arrowDir, this.arrowInit), -1, 1)) * 180) / Math.PI;
+    const event = { type: 'unbound-lap' as const, laps: this.laps, order, angleDeg: Number(angleDeg.toFixed(2)) };
+    if (task === 'unbound-turn' && Math.abs(this.laps) >= 1 && (order === 1 || order === 3) && Math.abs(angleDeg - 90) <= 15) {
+      this.host.submit(event);
+    } else if (task === 'unbound-closure' && Math.abs(this.laps) >= 4 && order === 0 && angleDeg <= 15) {
+      this.host.submit(event);
+    }
+  }
+
   private onCorridorLap(): void {
     const n = this.laps;
     if (n === 1 && this.lapDiscoveries < 1) {
@@ -658,6 +705,8 @@ export class PortalWorld implements World {
       this.host.discover('unbound-lap4', '05 · 四圈闭合：4 × 90° = 360°，箭头回到初始方向——和乐以 4 为阶');
       this.host.toast('和乐闭合：四次环绕后，被携带的方向完全复原', 'discovery');
     }
+    // the completion toast is raised last so it stays on top of the discovery notices
+    this.submitCorridorHolonomy();
   }
 
   private buildObservation(room: RoomDef): ObservationData {
@@ -739,6 +788,46 @@ export class PortalWorld implements World {
   }
 
   /* ---------------------------------------------------------------- debug */
+
+  capturePose(): PlayerPose {
+    return {
+      position: [...this.pos], yaw: this.yaw, pitch: this.pitch,
+      extra: {
+        room: this.roomId, arrow: [...this.arrowDir], laps: this.laps, nodes: this.lapDiscoveries,
+        visited: [...this.visitedRooms].join(' '), rooms: this.roomTrail.join(' '), portals: this.portalTrail.join(' '),
+      },
+    };
+  }
+
+  restorePose(pose: PlayerPose): void {
+    const extra = pose.extra;
+    const room = this.topo.rooms.find((item) => item.id === extra?.room);
+    if (!extra || !room) return;
+    const [east, , south] = pose.position;
+    if (east < 0 || east > room.size[0] || south < 0 || south > room.size[2]) return;
+    this.roomId = room.id;
+    this.applyRoom(room.id);
+    this.pos = [east, EYE_HEIGHT, south];
+    this.yaw = pose.yaw;
+    this.pitch = pose.pitch;
+    const rooms = typeof extra.rooms === 'string' ? extra.rooms.split(' ') : [];
+    const portals = typeof extra.portals === 'string' ? extra.portals.split(' ').filter(Boolean) : [];
+    if (rooms.at(-1) === room.id && rooms.length === portals.length + 1 && rooms.every((id) => this.protos.has(id))) {
+      this.roomTrail = rooms;
+      this.portalTrail = portals;
+    } else {
+      this.roomTrail = [room.id];
+    }
+    if (typeof extra.visited === 'string') {
+      this.visitedRooms = new Set(extra.visited.split(' ').filter((id) => this.protos.has(id)));
+    }
+    this.visitedRooms.add(room.id);
+    if (Array.isArray(extra.arrow) && extra.arrow.length === 3 && Math.abs(Math.hypot(...extra.arrow) - 1) < 1e-6) {
+      this.arrowDir = [...extra.arrow] as Vec3;
+      if (typeof extra.laps === 'number' && Number.isSafeInteger(extra.laps)) this.laps = extra.laps;
+      if (typeof extra.nodes === 'number') this.lapDiscoveries = clamp(extra.nodes, 0, 4);
+    }
+  }
 
   debugPose(): Record<string, number | string> {
     return {

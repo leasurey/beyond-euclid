@@ -1,10 +1,28 @@
 # BEYOND EUCLID — 非欧几何自由探索世界
 
-一座枢纽，七个空间。第一人称步行、观察、发现；距离、测地线、方向输运、空间连接全部由 TypeScript 几何引擎实时计算，不是视觉动画。
+一座枢纽，六个研究区域。第一人称步行、观察、发现；距离、测地线、方向输运、空间连接全部由 TypeScript 几何引擎实时计算。
 
 - **在线体验（GitHub Pages）**：<https://leasurey.github.io/beyond-euclid/>
 - 技术栈：TypeScript（strict）· Three.js · WebGL2 / GLSL · Vite · HTML/CSS · Vitest · Playwright
 - 平台：桌面浏览器优先（Edge / Chrome），移动端触控界面（横屏更佳）；`vite build` 产物为纯静态站点，无登录、无后端、无分析脚本。
+
+## 本地开发版：研究任务线
+
+从主菜单点击「研究任务」进入战役：在枢纽前厅启动控制台 → 启动中央研究终端 → 进入 **01** 号门完成双曲测距（光碑采样、等距中继、回波校准）→ 回到终端提交报告。也可以不接任务，在主菜单选择「自由探索」进入全部区域。
+
+报告归档后，**02–05** 区各有一段研究支线，可以任意顺序完成：
+
+- **02 归返之境**：沿大圆依次记录四个路标 → 亲手走满 2π 并在出发点放置回路锚 → 在对跖点三扇方向门中选出仍在原大圆的那一扇。
+- **03 悖论之境**：用门洞走出两门闭环（A ⇄ B 两扇不同的门）、三室闭环（A → B → C → A）与四室环游（A → B → C → D → A）。
+- **04 维度之外**：在四维实验台按 R 停转自动旋转，拖动旋转与截面滑块，切出并记录四面体、截角四面体与六棱柱三种截面。
+- **05 失序之境**：穿过扭转门一次得到 90° 的携带转角，再沿同一方向走满四圈让箭头回到初始方向。
+
+02–05 的十一步研究任务全部归档后，枢纽的 **06** 号门开放：在曲率实验台把 L 调到 S³ 内角和 ≥ 260° 且 H³ ≤ 137°，记录并启动几何核心，出现研究完成画面。
+
+- **Esc → 获取提示**：每步最多三级。任务不要求打开 Tab 观察面板。
+- **Esc → 保存进度 / 返回主菜单**：本机单存档。也会在切换区域、完成任务、发现新结构、切到后台及每 15 秒活动时间自动保存。再次打开同一浏览器、同一站点后点「继续探索」。
+- **研究档案**：查阅各区域到访情况、发现和实验结果。新游戏会询问是否覆盖当前任务与位置；清空全部记录请从主菜单进入游戏设置。
+- 这是本地开发进度，线上链接不一定包含以上改动。详见 [本轮交接与测试说明](docs/PHASE-2.md)。
 
 ## 七个空间
 
@@ -62,14 +80,15 @@ URL 参数：`?area=expanding|return|paradox|beyond|unbound|unknown|nexus` 直�
 index.html                 入口（canvas#stage、UI 容器、内联 favicon）
 src/main.ts                启动 → boot()
 src/app/App.ts             编排：区域切换（淡出→释放→构建→进入）、输入、帧循环、暂停/记录、调试 API
+src/game/                  GameState · SaveManager · Expedition · 进度/交互/谜题/发现/提示/日志
 src/core/                  Engine(WebGL/自适应分辨率/统计) · Input · AudioEngine · ExplorationLog
                            SpaceMaterial(GPU 等距变换材质) · MeshBuilder · textures · dispose · types
 src/geometry/              linalg · EuclideanSpace · HyperbolicSpace(+{4,3,5}蜂窝、立方体中心轨道) · SphericalSpace(+600-cell) · FourD · GeometrySpace
 src/topology/              TopologySpace（房间、门、粘合变换、穿越、视野拷贝、环路）
 src/worlds/                areas(注册表) · NexusWorld · HyperbolicWorld · SphericalWorld · PortalWorld(03/05) · FourDWorld · UnknownWorld
 src/ui/                    UI.ts（HUD/面板/菜单/记录/触控）· styles.css
-tests/                     geometry.test.ts · topology.test.ts（Vitest）
-tests/e2e/                 desktop.spec.ts · mobile.spec.ts · helpers.ts（Playwright）
+tests/                     geometry.test.ts · topology.test.ts · game.test.ts（Vitest）
+tests/e2e/                 desktop.spec.ts · mobile.spec.ts · game.desktop.spec.ts · helpers.ts（Playwright）
 bohr/qa/                   实测脚本与记录（perf.json、pw_*.log、e2e 截图）
 docs/                      MATH.md · TESTING.md · CHECKLIST.md · DEPLOYMENT.md
 .github/workflows/         deploy-pages.yml（typecheck + 单测 + 构建 → GitHub Pages）
@@ -84,7 +103,9 @@ docs/                      MATH.md · TESTING.md · CHECKLIST.md · DEPLOYMENT.m
 - 04 区只做投影、旋转、截面，不假装四维行走；06 区状态为实验性。
 - 观测面板的数值全部每帧由引擎计算（范数校验实时显示 −1.000000 / 1.000000，内角和、环路秩、det R、和乐角等）。不存在的功能不出现在界面里；做不到的边界写入 `docs/MATH.md` 与 `docs/CHECKLIST.md`。
 
-## 测试与实测摘要
+## V1.0 历史测试与实测摘要
+
+以下数字仅描述原探索版。本地任务版的测试范围和未测项见 [PHASE-2.md](docs/PHASE-2.md)。
 
 - 单元测试 **47 / 47 通过**（`tests/geometry.test.ts` 37、`tests/topology.test.ts` 10）。
 - 端到端 **21 / 21 通过**（桌面 18 + 移动视口触控模拟 3；真实键盘/指针事件，真实浏览器 Edge 159 无头 + ANGLE D3D11 核显）。

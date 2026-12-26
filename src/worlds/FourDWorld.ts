@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import type { Interactable, PlayerPose } from '../game/types';
 import {
   buildTesseract,
+  classifySection,
   compose4,
   project4,
   rotation4,
@@ -23,6 +25,9 @@ const LEFT_X = -3.7;
 const RIGHT_X = 3.7;
 const EXHIBIT_Z = -1.2;
 const ROOM = 13.5;
+
+/** 04 research task → the section shape (base name from `classifySection`) it asks the visitor to cut out. */
+const BEYOND_TARGETS: Record<string, string> = { 'beyond-tetra': '四面体', 'beyond-trunc': '截角四面体', 'beyond-hex': '六棱柱' };
 
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -66,6 +71,41 @@ export class FourDWorld implements World {
   private lastInfo = { points: 0, segments: 0, slicePoints: 0, sliceSegs: 0, sliceState: 'cube' };
   private el: Record<string, HTMLElement | null> = {};
   private curveStep = 0;
+  /** Shape name without the parenthetical counts, and the counts it was built from. */
+  private sliceBase = '平行六面体';
+  private sliceCounts = { vertices: 0, edges: 0, faces: 0 };
+
+  readonly interactables: Interactable[] = [
+    {
+      id: 'section-record',
+      radius: 3.2,
+      distance: () => Math.hypot(this.pos.x - RIGHT_X, this.pos.z - EXHIBIT_Z),
+      enabled: () => BEYOND_TARGETS[this.host.taskId ?? ''] !== undefined,
+      prompt: () => `记录当前截形 · ${this.lastInfo.sliceState}`,
+      onInteract: () => {
+        if (!BEYOND_TARGETS[this.host.taskId ?? '']) return;
+        // the reported shape is the one the classifier just derived from the live slice
+        this.host.submit({
+          type: 'beyond-section',
+          shape: this.sliceBase,
+          label: this.lastInfo.sliceState,
+          vertices: this.sliceCounts.vertices,
+          edges: this.sliceCounts.edges,
+          faces: this.sliceCounts.faces,
+          c: Number(this.state.c.toFixed(2)),
+        });
+      },
+    },
+    {
+      id: 'gate',
+      radius: 3.4,
+      distance: () => Math.hypot(this.pos.x, this.pos.z - 9.6),
+      prompt: () => (this.host.isCursorMode() ? '点击画面重新锁定视角 · 或按 C' : '返回枢纽 · THE NEXUS'),
+      onInteract: () => {
+        if (!this.host.isCursorMode()) this.host.gotoArea('nexus');
+      },
+    },
+  ];
 
   constructor(private readonly host: WorldHost) {
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / Math.max(1, window.innerHeight), 0.06, 90);
@@ -347,17 +387,16 @@ export class FourDWorld implements World {
         m.visible = false;
       }
     }
-    // classify the section shape for the readout
-    let sliceState: string;
-    if (slice.segments.length === 0) sliceState = '空（超平面不与超立方体相交）';
-    else if (slice.points.length <= 6) sliceState = '四面体 / 三角截面（4 顶点）';
-    else if (slice.points.length === 8 && Math.abs(this.state.c) < 1e-6) sliceState = '立方体（8 顶点 / 12 段）';
-    else sliceState = `多面体截形（${slice.points.length} 顶点 / ${slice.segments.length} 段）`;
+    // classify the section by its actual boundary graph (never by a vertex count alone)
+    const shape = classifySection(slice, this.state.c);
+    const sliceState = shape.name;
+    this.sliceBase = sliceState.replace(/（.*$/, '');
+    this.sliceCounts = { vertices: shape.vertices.length, edges: shape.edges.length, faces: shape.faces };
     this.lastInfo = {
       points: proj.length,
       segments: this.tess.edges.length,
-      slicePoints: slice.points.length,
-      sliceSegs: slice.segments.length,
+      slicePoints: shape.vertices.length,
+      sliceSegs: shape.edges.length,
       sliceState,
     };
     const det = det4rows(rowsFromMat4(R4));
@@ -367,7 +406,7 @@ export class FourDWorld implements World {
         `<span class="dim">四维对象</span>  ${this.tess.vertices.length} 顶点 · ${this.tess.edges.length} 棱 · ${this.tess.faces.length} 面\n` +
         `<span class="dim">4D 旋转</span>  θxw ${((this.state.ax * 180) / Math.PI).toFixed(0)}° · θyw ${((this.state.ay * 180) / Math.PI).toFixed(0)}° · θzw ${((this.state.az * 180) / Math.PI).toFixed(0)}° · det R = ${det.toFixed(3)}\n` +
         `<span class="dim">三维投影</span>  ${this.state.mode === 'perspective' ? '透视 (d = 3.2)' : '正交'} · ${proj.length} 点 / ${this.tess.edges.length} 棱\n` +
-        `<span class="dim">截面 w′ = c</span>  c = ${this.state.c.toFixed(2)} · ${slice.points.length} 顶点 / ${slice.segments.length} 段\n` +
+        `<span class="dim">截面 w′ = c</span>  c = ${this.state.c.toFixed(2)} · ${shape.vertices.length} 顶点 / ${shape.edges.length} 段\n` +
         `<span class="dim">截形</span>  ${sliceState}`;
       rd.innerHTML = rd.innerHTML.replace(/\n/g, '<br/>');
     }
@@ -375,7 +414,7 @@ export class FourDWorld implements World {
 
   private static readonly SLICE_MAX = 1.9;
 
-  update(dt: number, input: InputSnapshot, look: LookDelta, actions: Actions, _time: number): FrameOutput {
+  update(dt: number, input: InputSnapshot, look: LookDelta, _actions: Actions, _time: number): FrameOutput {
     // mouse look only when not in cursor mode (cursor mode is handled by the host/input)
     const cursor = this.host.isCursorMode();
     if (!cursor) {
@@ -467,14 +506,8 @@ export class FourDWorld implements World {
     this.camera.position.set(this.pos.x, EYE + bob, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
 
-    // return gate near spawn
-    const dRet = Math.hypot(this.pos.x - 0, this.pos.z - 9.6);
-    if (dRet < 3.4) {
-      this.promptText = cursor ? '点击画面重新锁定视角 · 或按 C' : '返回枢纽 · THE NEXUS';
-      if (actions.interact && !cursor) this.host.gotoArea('nexus');
-    } else {
-      this.promptText = null;
-    }
+    // the return gate and the section recorder are Interactables (App routes E through them)
+    this.promptText = null;
 
     // observation
     const R4 = this.currentRotation();
@@ -504,6 +537,31 @@ export class FourDWorld implements World {
     return { observation, prompt: this.promptText };
   }
 
+  capturePose(): PlayerPose {
+    return { position: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, extra: { ...this.state } };
+  }
+
+  restorePose(pose: PlayerPose): void {
+    if (pose.position[1] !== EYE) return;
+    this.pos.fromArray(pose.position);
+    this.yaw = pose.yaw;
+    this.pitch = pose.pitch;
+    const extra = pose.extra;
+    if (!extra) return;
+    for (const axis of ['ax', 'ay', 'az'] as const) {
+      if (typeof extra[axis] === 'number') this.state[axis] = extra[axis] % (2 * Math.PI);
+    }
+    if (typeof extra.c === 'number') this.state.c = clamp(extra.c, -FourDWorld.SLICE_MAX, FourDWorld.SLICE_MAX);
+    if (typeof extra.auto === 'boolean') this.state.auto = extra.auto;
+    if (extra.mode === 'orthographic' || extra.mode === 'perspective') this.state.mode = extra.mode;
+    this.host.panel.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((button) =>
+      button.classList.toggle('on', button.dataset.m === this.state.mode));
+    this.host.panel.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((button) =>
+      button.classList.toggle('on', (button.dataset.a === '1') === this.state.auto));
+    this.syncPanel?.();
+    this.updateGeometry();
+  }
+
   debugPose(): Record<string, number | string> {
     return {
       area: 'beyond',
@@ -515,6 +573,10 @@ export class FourDWorld implements World {
       mode: this.state.mode,
       slicePoints: this.lastInfo.slicePoints,
       sliceSegs: this.lastInfo.sliceSegs,
+      sliceBase: this.sliceBase,
+      sliceState: this.lastInfo.sliceState,
+      sliceFaces: this.sliceCounts.faces,
+      auto: this.state.auto ? 1 : 0,
     };
   }
 

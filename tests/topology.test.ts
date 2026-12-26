@@ -317,3 +317,62 @@ describe('Topology Space · The Unbound twisted corridor', () => {
     expect(mat4Diff(invertAffine(d1.transform), T.portal('twist').matrix)).toBeLessThan(1e-9);
   });
 });
+
+describe('Twisted corridor seam compatibility (90° roll vs doorway shape)', () => {
+  const T = buildTwistedCorridorTopology();
+  const p = T.portal('twist');
+  const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cornersOf = (d: typeof p.doorwayFrom, w = d.width, h = d.height): Vec3[] => {
+    const hw = w / 2;
+    const hh = h / 2;
+    const out: Vec3[] = [];
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        out.push([
+          d.origin[0] + d.right[0] * hw * sx + d.up[0] * hh * sy,
+          d.origin[1] + d.right[1] * hw * sx + d.up[1] * hh * sy,
+          d.origin[2] + d.right[2] * hw * sx + d.up[2] * hh * sy,
+        ]);
+      }
+    }
+    return out;
+  };
+
+  it('doorway is square (3 x 3) and fits the corridor cross-section above the floor', () => {
+    expect(p.doorwayFrom.width).toBe(p.doorwayFrom.height);
+    expect(p.doorwayTo.width).toBe(p.doorwayTo.height);
+    expect(p.doorwayFrom.width).toBeCloseTo(3, 12);
+    expect(p.doorwayFrom.width).toBeLessThan(UNBOUND_CORRIDOR.width);
+    const floor = p.doorwayFrom.origin[1] - p.doorwayFrom.height / 2;
+    expect(floor).toBeGreaterThanOrEqual(0);
+    expect(p.doorwayFrom.origin[1] + p.doorwayFrom.height / 2).toBeLessThan(UNBOUND_CORRIDOR.height);
+  });
+
+  it('the gluing maps the four corners of the entrance opening exactly onto the exit opening corners', () => {
+    const src = cornersOf(p.doorwayFrom);
+    const dst = cornersOf(p.doorwayTo);
+    for (const c of src) {
+      const img = applyAffine(p.matrix, c);
+      const best = Math.min(...dst.map((d) => Math.hypot(img[0] - d[0], img[1] - d[1], img[2] - d[2])));
+      expect(best).toBeLessThan(1e-9);
+    }
+  });
+
+  it('a 3 x 2.6 rectangle would NOT be mapped onto itself by the 90° roll (why the opening is square)', () => {
+    const R = rotationOfAffine(p.matrix);
+    const hw = 1.5;
+    const hh = 1.3; // the old, non-square opening
+    const v: Vec3 = [
+      p.doorwayFrom.right[0] * hw + p.doorwayFrom.up[0] * hh,
+      p.doorwayFrom.right[1] * hw + p.doorwayFrom.up[1] * hh,
+      p.doorwayFrom.right[2] * hw + p.doorwayFrom.up[2] * hh,
+    ];
+    const img = apply3(R, v);
+    const along = Math.abs(dot(img, p.doorwayTo.right));
+    const up = Math.abs(dot(img, p.doorwayTo.up));
+    // the rotated half-width / half-height swap: the corner leaves the 3 x 2.6 opening
+    expect(Math.max(along, up)).toBeGreaterThan(hh + 1e-6);
+    expect(Math.min(along, up)).toBeCloseTo(hh, 9);
+    expect(Math.max(along, up)).toBeCloseTo(hw, 9);
+  });
+});

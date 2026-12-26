@@ -156,12 +156,20 @@ export class Engine {
   }
 }
 
-/** Detects whether WebGL is available before constructing the Engine. */
+/**
+ * Detects whether WebGL 2 is available before constructing the Engine.
+ * Three.js r163+ renders with WebGL 2 only, so a WebGL 1 context is NOT a usable
+ * fallback: the check must fail clearly instead of letting the renderer fail later.
+ */
 export function webglSupported(): boolean {
   try {
     const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    return Boolean(gl);
+    const gl = c.getContext('webgl2');
+    if (!gl) return false;
+    // release the probe context right away (browsers cap the number of live contexts)
+    const lose = (gl as WebGL2RenderingContext).getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    return true;
   } catch {
     return false;
   }

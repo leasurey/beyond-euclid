@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  add4,
   cross4,
   det4rows,
   dot4,
@@ -35,11 +36,14 @@ import {
 } from '../src/geometry/SphericalSpace';
 import {
   buildTesseract,
+  classifySection,
   project4,
   rotation4,
   sliceAlongNormal,
   sliceAtW,
+  type Slice3D,
 } from '../src/geometry/FourD';
+import { SphericalLoopTracker } from '../src/geometry/SphericalLoop';
 
 const ETA: Vec4 = [-1, 1, 1, 1];
 
@@ -691,5 +695,177 @@ describe('lattice re-centring helpers (used by 01 THE EXPANDING)', () => {
     const fImg = mulMat4Vec(m, f);
     expect(mdot(fImg, fImg)).toBeCloseTo(1, 10);
     expect(mdot(fImg, [1, 0, 0, 0])).toBeCloseTo(0, 10);
+  });
+});
+
+describe('4D section classification by boundary graph (not by vertex count)', () => {
+  const T = buildTesseract();
+  const slice = (c: number): Slice3D => sliceAtW(T.vertices, T.edges, T.faces, c);
+  const diag = (c: number): Slice3D => sliceAlongNormal(T.vertices, T.edges, T.faces, [0.5, 0.5, 0.5, 0.5], c);
+
+  it('aligned hyperplane w = 0: a parallelotope — 8 vertices, 12 edges, 6 faces, all degrees 3', () => {
+    const s = classifySection(slice(0), 0);
+    expect(s.kind).toBe('polyhedron');
+    expect(s.vertices.length).toBe(8);
+    expect(s.edges.length).toBe(12);
+    expect(s.faces).toBe(6);
+    expect(s.degrees).toEqual([3, 3, 3, 3, 3, 3, 3, 3]);
+    expect(s.components).toBe(1);
+    expect(s.name).toContain('平行六面体');
+  });
+
+  it('w = 0.5 is the same combinatorial type; w = 1.5 is empty; w = 1 is the cube facet (degenerate contact handled)', () => {
+    expect(classifySection(slice(0.5), 0.5).name).toContain('平行六面体');
+    const empty = classifySection(slice(1.5), 1.5);
+    expect(empty.kind).toBe('empty');
+    expect(empty.vertices.length).toBe(0);
+    // exactly w = 1: the hyperplane coincides with a 3D cube facet; its boundary graph is still a cube
+    const facet = classifySection(slice(1), 1);
+    expect(facet.kind).toBe('polyhedron');
+    expect(facet.vertices.length).toBe(8);
+    expect(facet.edges.length).toBe(12);
+    expect(facet.faces).toBe(6);
+    expect(facet.name).toContain('平行六面体');
+    expect(facet.name).not.toContain('退化');
+  });
+
+  it('diagonal normal (½,½,½,½): centre octahedron, off-centre truncated tetrahedron, near-vertex tetrahedron', () => {
+    const oct = classifySection(diag(0), 0);
+    expect(oct.vertices.length).toBe(6);
+    expect(oct.edges.length).toBe(12);
+    expect(oct.faces).toBe(8);
+    expect(oct.degrees).toEqual([4, 4, 4, 4, 4, 4]);
+    expect(oct.name).toContain('八面体');
+
+    const trunc = classifySection(diag(0.5), 0.5);
+    expect(trunc.vertices.length).toBe(12);
+    expect(trunc.edges.length).toBe(18);
+    expect(trunc.faces).toBe(8);
+    expect(trunc.degrees.every((d) => d === 3)).toBe(true);
+    expect(trunc.girth).toBe(3);
+    expect(trunc.name).toContain('截角四面体');
+
+    const tet = classifySection(diag(1.5), 1.5);
+    expect(tet.vertices.length).toBe(4);
+    expect(tet.edges.length).toBe(6);
+    expect(tet.faces).toBe(4);
+    expect(tet.degrees).toEqual([3, 3, 3, 3]);
+    expect(tet.name).toContain('四面体');
+  });
+
+  it('12 vertices / 18 edges with all degrees 3 is told apart by girth (hexagonal prism ≠ truncated tetrahedron)', () => {
+    const pts: Vec3[] = [];
+    const segs: [Vec3, Vec3][] = [];
+    const hex = (z: number): Vec3[] =>
+      Array.from({ length: 6 }, (_, k) => [Math.cos((k * Math.PI) / 3), Math.sin((k * Math.PI) / 3), z] as Vec3);
+    const bottom = hex(-0.5);
+    const top = hex(0.5);
+    pts.push(...bottom, ...top);
+    for (let k = 0; k < 6; k++) {
+      segs.push([bottom[k], bottom[(k + 1) % 6]]);
+      segs.push([top[k], top[(k + 1) % 6]]);
+      segs.push([bottom[k], top[k]]);
+    }
+    const prism = classifySection({ points: pts, segments: segs }, 0);
+    expect(prism.vertices.length).toBe(12);
+    expect(prism.edges.length).toBe(18);
+    expect(prism.degrees.every((d) => d === 3)).toBe(true);
+    expect(prism.girth).toBe(4);
+    expect(prism.faces).toBe(8);
+    expect(prism.name).toContain('六棱柱');
+  });
+});
+
+describe('closed-geodesic validation on S³ (path-based, not proximity-based)', () => {
+  const S = new SphericalSpace(1);
+  const spawn: Vec4 = [0, 0, 1, 0];
+  const fwd: Vec4 = [0, 0, 0, -1];
+  const right: Vec4 = [1, 0, 0, 0];
+  const pointAt = (theta: number): Vec4 => add4(scale4(spawn, Math.cos(theta)), scale4(fwd, Math.sin(theta)));
+  const tangentAt = (theta: number): Vec4 => add4(scale4(spawn, -Math.sin(theta)), scale4(fwd, Math.cos(theta)));
+
+  /** Walk `steps` equal forward steps from angle a to angle b on the spawn great circle. */
+  const walk = (tracker: SphericalLoopTracker, a: number, b: number, steps: number): boolean => {
+    let closed = false;
+    for (let i = 1; i <= steps; i++) {
+      const th = a + ((b - a) * i) / steps;
+      const thPrev = a + ((b - a) * (i - 1)) / steps;
+      if (tracker.add(pointAt(thPrev), pointAt(th), tangentAt(th))) closed = true;
+    }
+    return closed;
+  };
+
+  it('one full turn (2π) along a great circle closes: net angle 2π, deviation 0, frame aligned', () => {
+    const tr = new SphericalLoopTracker();
+    const closed = walk(tr, 0, 2 * Math.PI, 720);
+    expect(closed).toBe(true);
+    expect(Math.abs(tr.netAngle)).toBeCloseTo(2 * Math.PI, 6);
+    expect(tr.totalAngle).toBeCloseTo(2 * Math.PI, 6);
+    expect(tr.deviation).toBeLessThan(1e-12);
+    // continuing well past the full turn does not stay "closed"
+    tr.add(pointAt(2 * Math.PI), pointAt(2 * Math.PI + 0.2), tangentAt(2 * Math.PI + 0.2));
+    expect(tr.closed).toBe(false);
+  });
+
+  it('walking out to the antipode and back to the spawn is NOT a closure (net 0, total 2π)', () => {
+    const tr = new SphericalLoopTracker();
+    const out = walk(tr, 0, Math.PI, 360);
+    const back = walk(tr, Math.PI, 0, 360); // θ decreasing: the same arc traversed backwards
+    // total travel is 2π and the walker ends exactly at the spawn, yet the net turn is 0
+    expect(out || back).toBe(false);
+    expect(Math.abs(tr.netAngle)).toBeLessThan(1e-6);
+    expect(tr.totalAngle).toBeCloseTo(2 * Math.PI, 6);
+  });
+
+  it('half a turn is not a closure even though the walker is far from home', () => {
+    const tr = new SphericalLoopTracker();
+    const closed = walk(tr, 0, Math.PI, 360);
+    expect(closed).toBe(false);
+    expect(tr.progress).toBeCloseTo(0.5, 6);
+  });
+
+  it('straying off the great circle restarts the pass; a later 2π on another circle is not counted for the first', () => {
+    const tr = new SphericalLoopTracker();
+    walk(tr, 0, Math.PI / 6, 60); // 30° on the spawn circle
+    // strafe right by 0.2 rad: leaves the plane span{spawn, fwd} (deviation 0.2 > DEV_MAX)
+    const th1 = Math.PI / 6;
+    const p1 = add4(scale4(pointAt(th1), Math.cos(0.2)), scale4(right, Math.sin(0.2)));
+    const t1raw = tangentAt(th1);
+    const t1 = norm4(sub4(t1raw, scale4(p1, dot4(t1raw, p1))));
+    const moved = tr.add(pointAt(th1), p1, t1);
+    expect(moved).toBe(false);
+    expect(tr.deviation).toBeLessThanOrEqual(SphericalLoopTracker.DEV_MAX);
+    // now walk 330° on the NEW great circle (through p1 with tangent t1): no closure there
+    let closed = false;
+    const N = 660;
+    const arc = 2 * Math.PI * 0.9167;
+    for (let i = 1; i <= N; i++) {
+      const sA = (arc * (i - 1)) / N;
+      const sB = (arc * i) / N;
+      const pa = add4(scale4(p1, Math.cos(sA)), scale4(t1, Math.sin(sA)));
+      const pb = add4(scale4(p1, Math.cos(sB)), scale4(t1, Math.sin(sB)));
+      const f = add4(scale4(p1, -Math.sin(sB)), scale4(t1, Math.cos(sB)));
+      if (tr.add(pa, pb, f)) closed = true;
+    }
+    expect(closed).toBe(false);
+    // a full turn on the new circle does close it (the tracker follows real geometry)
+    let closedNew = false;
+    for (let i = 1; i <= 60; i++) {
+      const sA = 2 * Math.PI * 0.9167 + (2 * Math.PI * 0.0833 * (i - 1)) / 60;
+      const sB = 2 * Math.PI * 0.9167 + (2 * Math.PI * 0.0833 * i) / 60;
+      const pa = add4(scale4(p1, Math.cos(sA)), scale4(t1, Math.sin(sA)));
+      const pb = add4(scale4(p1, Math.cos(sB)), scale4(t1, Math.sin(sB)));
+      const f = add4(scale4(p1, -Math.sin(sB)), scale4(t1, Math.cos(sB)));
+      if (tr.add(pa, pb, f)) closedNew = true;
+    }
+    expect(closedNew).toBe(true);
+  });
+
+  it('1.4 turns along the great circle is not a closure (net 2.8π)', () => {
+    const tr = new SphericalLoopTracker();
+    walk(tr, 0, 1.4 * 2 * Math.PI, 900);
+    expect(tr.closed).toBe(false);
+    expect(tr.progress).toBeCloseTo(1.4, 6);
+    expect(S.distance(pointAt(1.4 * 2 * Math.PI), spawn)).toBeCloseTo(0.8 * Math.PI, 6);
   });
 });
