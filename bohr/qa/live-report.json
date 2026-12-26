@@ -1,29 +1,32 @@
 {
   "url": "https://leasurey.github.io/beyond-euclid/",
-  "time": "2026-12-26T12:18:04.098Z",
+  "time": "2026-12-26T19:51:27.785Z",
   "steps": [
     {
       "step": "nexus",
       "state": {
         "area": "nexus",
         "started": true,
+        "task": "sync",
+        "campaign": false,
+        "signals": 0,
         "observing": false,
         "paused": false,
         "logOpen": false,
         "transitioning": false,
         "cursorMode": false,
         "touch": false,
-        "fps": 60.054242541650524,
+        "fps": 60.042610885144256,
         "renderScale": 1,
-        "drawCalls": 68,
+        "drawCalls": 69,
         "triangles": 18532,
         "log": {
           "visited": 0,
           "totalAreas": 6,
           "discoveries": 0,
-          "totalSeconds": 1.3152000000000004
+          "totalSeconds": 1.6487
         },
-        "frame": 84,
+        "frame": 111,
         "prompt": null
       }
     },
@@ -32,7 +35,7 @@
       "area": "expanding",
       "drawCalls": 6,
       "triangles": 246172,
-      "fps": 60,
+      "fps": 41,
       "pose": {
         "area": "expanding",
         "x0": 1,
@@ -61,9 +64,9 @@
     {
       "step": "return",
       "area": "return",
-      "drawCalls": 9,
-      "triangles": 39280,
-      "fps": 60,
+      "drawCalls": 10,
+      "triangles": 39560,
+      "fps": 46,
       "pose": {
         "area": "return",
         "x1": 0,
@@ -74,7 +77,10 @@
         "travel": 0,
         "toSpawn": 0,
         "target": "route1",
-        "loop": 0
+        "loop": 0,
+        "side": 0,
+        "anchor": 0,
+        "toAntipode": 3.141592653589793
       }
     },
     {
@@ -82,7 +88,7 @@
       "area": "paradox",
       "drawCalls": 18,
       "triangles": 1500,
-      "fps": 50,
+      "fps": 54,
       "pose": {
         "area": "paradox",
         "room": "A",
@@ -103,17 +109,21 @@
       "area": "beyond",
       "drawCalls": 90,
       "triangles": 9726,
-      "fps": 46,
+      "fps": 39,
       "pose": {
         "area": "beyond",
         "x": 0,
         "z": 9.6,
         "yaw": 0,
-        "ax": 0.7918719999999998,
+        "ax": 0.8024640000000002,
         "c": 0,
         "mode": "perspective",
         "slicePoints": 12,
-        "sliceSegs": 18
+        "sliceSegs": 18,
+        "sliceBase": "六棱柱",
+        "sliceState": "六棱柱（12 顶点 / 18 棱 / 8 面）",
+        "sliceFaces": 8,
+        "auto": 1
       }
     },
     {
@@ -121,7 +131,7 @@
       "area": "unbound",
       "drawCalls": 29,
       "triangles": 2724,
-      "fps": 54,
+      "fps": 60,
       "pose": {
         "area": "corridor",
         "room": "C",
@@ -142,7 +152,7 @@
       "area": "unknown",
       "drawCalls": 17,
       "triangles": 2048,
-      "fps": 50,
+      "fps": 55,
       "pose": {
         "area": "unknown",
         "x": 0,

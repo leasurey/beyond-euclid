@@ -30,14 +30,15 @@
 - `.\node_modules\.bin\vite.cmd build`：通过。
 - Playwright 最终构建（Edge headless，分批 `-g`）：`return` 1/1、`paradox` 1/1、`beyond` 1/1、`unbound` 1/1、`core` 1/1、`foyer` 1/1、`survey.desktop` 1/1、`game.desktop` 5/5、移动 `mobile` 3/3 + `survey.mobile` 1/1、旧 `desktop.spec` 18/18。
 - 已知偶发：旧 `desktop.spec` 的「four laps」与「walking through doorways」在高负载下各失败过一次（分别多走一圈 / 未出现 cycle3 发现），单独复跑与最终复跑通过；`dt` 上限 0.1 s，相关逻辑本轮未改。
-- 未验证：真人完整试玩时长、真机触控、当前构建的性能复测、线上部署复核。
+- 已推送并线上复核：经 REST 脚本把工作树提交为远端 `f64f850`（195 个 blob，与本地 `git ls-files` 一一对应，无缺失），Pages 工作流 `completed/success`；`node bohr\qa\verify_live.mjs` exit 0、`errors` 与 `failedRequests` 均为空；线上 `index.html` 引用的 `assets/index-C3x57wC0.js` 与本地 `dist` 一致，bundle 内含「几何核心已启动」「研究任务已全部归档」「扭转门 · 90°」。
+- 未验证：真人完整试玩时长、真机触控、当前构建的性能复测。
 
 ## 4. 未完成事项与下一步第一条指令
 
 1. 同步 `docs/MATH.md`、`docs/TESTING.md`、`docs/CHECKLIST.md`（新增 02–06 任务、结局、锁定规则、测试数字 112 单元 + 30 个 Playwright 用例）。
 2. 重新测量性能（`node bohr\qa\perf.mjs`，先 `vite build` + preview）并记录到文档。
-3. 推送本机提交到 `leasurey/beyond-euclid` 并复核线上（`git` HTTPS 常超时，沿用 API 脚本 `D:\boeraiagent\tmp\host\prod\brain\ghpush.ps1`，再用 `node bohr\qa\verify_live.mjs` 复核；如网络不可用，保留本地提交并在下次会话重试）。
-4. 可选打磨：结局画面截图核对、移动端关卡提示排布、把 `debugGrant` 限定在测试查询参数下。
+3. 可选打磨：结局画面截图核对、移动端关卡提示排布、把 `debugGrant` 限定在测试查询参数下。
+4. 如远端需要与本地 git 历史对齐：`git fetch origin; git reset --soft origin/main`（本地历史含 5 个本地提交，远端为 REST 脚本生成的单次提交，树内容一致）。
 
 ## 5. 关键约束与已排雷结论
 

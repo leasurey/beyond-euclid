@@ -76,6 +76,8 @@
 - 验证（最终构建）：`tsc --noEmit` 通过；`vitest run` **112/112**；`vite build` 通过。Playwright 最终构建上复跑通过：新用例 `return` / `paradox` / `beyond` / `unbound` / `core` 各 1/1，`foyer` 1/1，`survey.desktop` 1/1，`game.desktop` 5/5，移动端 4/4（`mobile` 3 + `survey.mobile` 1），旧 `desktop.spec` 18/18（分批运行）。其中 `desktop.spec` 的“四圈”和“穿门 2 环 / 3 环”在机器负载高时各出现过一次超时/多数一圈的偶发失败，单独复跑与最终复跑均通过（`dt` 上限 0.1 s，逻辑未改）。
 - 排雷：枢纽前厅在战役开始时把观察者限制在前厅范围内，前厅投影室升起后（约 1.45 s）才解除；E2E 中若在升起前瞬移到远处会被夹回，需等待约 1.7 s。另：`debugTeleport` 恰好落在某些门体中心时会被碰撞推回出生点，测试站位应偏离门体中心。
 
-## 尚未完成
+## 尚未完成与部署记录
 
-`docs/MATH.md`、`docs/TESTING.md`、`docs/CHECKLIST.md` 尚未逐条同步本轮新增的 02–06 任务与结局；未做真人全流程试玩时长、真机触控与性能复测；尚未提交/推送到远端仓库。继续开发时请在此子仓库操作，不要在外层 IDEA LAB 仓库暂存文件。
+`docs/MATH.md`、`docs/TESTING.md`、`docs/CHECKLIST.md` 尚未逐条同步本轮新增的 02–06 任务与结局；未做真人全流程试玩时长、真机触控与性能复测。继续开发时请在此子仓库操作，不要在外层 IDEA LAB 仓库暂存文件。
+
+2026-12-27：本构建已推送到 `leasurey/beyond-euclid`（REST 推送 → 远端提交 `f64f850`，195 个文件与本地 `git ls-files` 一致），GitHub Pages 部署工作流成功；`node bohr\qa\verify_live.mjs` 无报错，线上 `assets/index-C3x57wC0.js` 与本地 `dist` 相同且包含 05/06/结局文案。
