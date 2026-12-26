@@ -40,6 +40,8 @@
 
 要求 Node ≥ 20（本机实测 Node 24）。Windows 上使用 `npm.cmd` / `npx.cmd`。
 
+**一键启动（Windows）**：双击项目根目录的 `start.bat`（开发服务器 `http://127.0.0.1:5173`，自动打开浏览器；缺少依赖时会先执行 `npm install`）；或双击 `start-preview.bat`（先构建 `dist/` 再以 `http://127.0.0.1:4173` 预览生产构建）。关闭命令行窗口或按 Ctrl+C 即停止服务。
+
 ```powershell
 cd E:\gameme\beyond-euclid
 npm install
