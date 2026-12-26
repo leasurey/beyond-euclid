@@ -1,0 +1,168 @@
+{
+  "url": "https://leasurey.github.io/beyond-euclid/",
+  "time": "2026-12-26T12:12:58.335Z",
+  "steps": [
+    {
+      "step": "nexus",
+      "state": {
+        "area": "nexus",
+        "started": true,
+        "observing": false,
+        "paused": false,
+        "logOpen": false,
+        "transitioning": false,
+        "cursorMode": false,
+        "touch": false,
+        "fps": 56.16889405384464,
+        "renderScale": 1,
+        "drawCalls": 68,
+        "triangles": 18532,
+        "log": {
+          "visited": 0,
+          "totalAreas": 6,
+          "discoveries": 0,
+          "totalSeconds": 1.4154999999999995
+        },
+        "frame": 83,
+        "prompt": null
+      }
+    },
+    {
+      "step": "expanding",
+      "area": "expanding",
+      "drawCalls": 6,
+      "triangles": 246172,
+      "fps": 50,
+      "pose": {
+        "area": "expanding",
+        "x0": 1,
+        "x1": 0,
+        "x2": 0,
+        "x3": 0,
+        "pNorm": -1,
+        "fNorm": 1,
+        "fOrth": 0,
+        "ux": 0,
+        "uy": 0,
+        "uz": 0,
+        "lx": 0,
+        "ly": 0,
+        "lz": 0,
+        "pitch": 0,
+        "travel": 0,
+        "target": "ob1",
+        "vertices": 2560,
+        "edges": 5100,
+        "snaps": 0,
+        "recenters": 0,
+        "anchorDist": 0
+      }
+    },
+    {
+      "step": "return",
+      "area": "return",
+      "drawCalls": 9,
+      "triangles": 39280,
+      "fps": 60,
+      "pose": {
+        "area": "return",
+        "x1": 0,
+        "x2": 0,
+        "x3": 1,
+        "x4": 0,
+        "pitch": 0,
+        "travel": 0,
+        "toSpawn": 0,
+        "target": "route1",
+        "loop": 0
+      }
+    },
+    {
+      "step": "paradox",
+      "area": "paradox",
+      "drawCalls": 18,
+      "triangles": 1500,
+      "fps": 60,
+      "pose": {
+        "area": "paradox",
+        "room": "A",
+        "x": 6,
+        "z": 9.4,
+        "yaw": 3.141592653589793,
+        "pitch": 0,
+        "arrowX": 1,
+        "arrowY": 0,
+        "arrowZ": 0,
+        "laps": 0,
+        "visited": "A",
+        "nearDoor": "pDA"
+      }
+    },
+    {
+      "step": "beyond",
+      "area": "beyond",
+      "drawCalls": 90,
+      "triangles": 9726,
+      "fps": 50,
+      "pose": {
+        "area": "beyond",
+        "x": 0,
+        "z": 9.6,
+        "yaw": 0,
+        "ax": 0.7971839999999993,
+        "c": 0,
+        "mode": "perspective",
+        "slicePoints": 12,
+        "sliceSegs": 18
+      }
+    },
+    {
+      "step": "unbound",
+      "area": "unbound",
+      "drawCalls": 29,
+      "triangles": 2724,
+      "fps": 50,
+      "pose": {
+        "area": "corridor",
+        "room": "C",
+        "x": 2.5,
+        "z": 2.6,
+        "yaw": 3.141592653589793,
+        "pitch": 0,
+        "arrowX": 1,
+        "arrowY": 0,
+        "arrowZ": 0,
+        "laps": 0,
+        "visited": "C",
+        "nearDoor": "none"
+      }
+    },
+    {
+      "step": "unknown",
+      "area": "unknown",
+      "drawCalls": 17,
+      "triangles": 2048,
+      "fps": 60,
+      "pose": {
+        "area": "unknown",
+        "x": 0,
+        "z": 8.2,
+        "yaw": 0,
+        "L": 1.2,
+        "sumE": 180,
+        "sumS": 230.16324631052177,
+        "sumH": 147.82252495901562
+      }
+    }
+  ],
+  "httpStatus": 200,
+  "title": "BEYOND EUCLID · 非欧几何自由探索世界",
+  "obsHas": {
+    "curvature": true,
+    "norm": true,
+    "triangle": true,
+    "cell600": true
+  },
+  "errors": [],
+  "failedRequests": []
+}
