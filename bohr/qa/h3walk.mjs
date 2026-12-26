@@ -1,0 +1,40 @@
+import { chromium } from 'playwright';
+const base = process.env.BASE_URL || 'http://127.0.0.1:4173/';
+const edgePath = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const browser = await chromium.launch({ executablePath: edgePath, headless: true, args: ['--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=d3d11'] });
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+const pose = () => page.evaluate(() => window.__beyondEuclid.pose());
+const state = () => page.evaluate(() => window.__beyondEuclid.state());
+await page.goto(base + '?area=expanding', { waitUntil: 'load' });
+await page.click('#btn-start');
+await page.waitForFunction(() => { const s = window.__beyondEuclid.state(); return s.area === 'expanding' && !s.transitioning; }, null, { timeout: 90000 });
+await page.waitForTimeout(1500);
+console.log('build', JSON.stringify(await pose()), 'tri', (await state()).triangles, 'fps', (await state()).fps);
+await page.screenshot({ path: 'bohr/qa/h3_retile_0.png' });
+await page.keyboard.down('KeyW');
+await page.keyboard.down('ShiftLeft');
+for (let i = 1; i <= 8; i++) {
+  await page.waitForTimeout(500);
+  const p = await pose();
+  const s = await state();
+  console.log(`t=${i * 0.5}s travel=${p.travel.toFixed(2)} snaps=${p.snaps} recenters=${p.recenters} anchorDist=${p.anchorDist.toFixed(2)} |u|=${Math.hypot(p.ux, p.uy, p.uz).toFixed(4)} |loc|=${Math.hypot(p.lx ?? 0, p.ly ?? 0, p.lz ?? 0).toFixed(3)} pNorm=${p.pNorm.toFixed(4)} fps=${s.fps.toFixed(0)} tri=${s.triangles} draw=${s.drawCalls}`);
+  if (i === 3) await page.screenshot({ path: 'bohr/qa/h3_retile_1.png' });
+  if (i === 6) await page.screenshot({ path: 'bohr/qa/h3_retile_2.png' });
+}
+await page.keyboard.up('KeyW');
+await page.keyboard.up('ShiftLeft');
+await page.waitForTimeout(600);
+await page.screenshot({ path: 'bohr/qa/h3_retile_3.png' });
+// turn around and walk back a bit
+await page.evaluate(() => window.__beyondEuclid.setLook(Math.PI, 0));
+await page.waitForTimeout(400);
+await page.screenshot({ path: 'bohr/qa/h3_retile_back.png' });
+await page.evaluate(() => window.__beyondEuclid.press('Tab'));
+await page.waitForTimeout(800);
+console.log('obs:', (await page.locator('#obs-panel').innerText()).replace(/\n/g, ' | ').slice(-420));
+await page.screenshot({ path: 'bohr/qa/h3_retile_obs.png' });
+console.log('errors', errors.join(' | ') || '(none)');
+await browser.close();

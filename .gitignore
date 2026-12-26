@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.DS_Store
+*.log
+!bohr/qa/pw_*.log
+test-results/
+playwright-report/
+bohr/qa/test-results/
+bohr/qa/playwright-report/
+bohr/qa/e2e-report.json
+bohr/qa/e2e-*.json
