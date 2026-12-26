@@ -1,6 +1,6 @@
 {
   "url": "https://leasurey.github.io/beyond-euclid/",
-  "time": "2026-12-26T12:12:58.335Z",
+  "time": "2026-12-26T12:18:04.098Z",
   "steps": [
     {
       "step": "nexus",
@@ -13,7 +13,7 @@
         "transitioning": false,
         "cursorMode": false,
         "touch": false,
-        "fps": 56.16889405384464,
+        "fps": 60.054242541650524,
         "renderScale": 1,
         "drawCalls": 68,
         "triangles": 18532,
@@ -21,9 +21,9 @@
           "visited": 0,
           "totalAreas": 6,
           "discoveries": 0,
-          "totalSeconds": 1.4154999999999995
+          "totalSeconds": 1.3152000000000004
         },
-        "frame": 83,
+        "frame": 84,
         "prompt": null
       }
     },
@@ -32,7 +32,7 @@
       "area": "expanding",
       "drawCalls": 6,
       "triangles": 246172,
-      "fps": 50,
+      "fps": 60,
       "pose": {
         "area": "expanding",
         "x0": 1,
@@ -82,7 +82,7 @@
       "area": "paradox",
       "drawCalls": 18,
       "triangles": 1500,
-      "fps": 60,
+      "fps": 50,
       "pose": {
         "area": "paradox",
         "room": "A",
@@ -103,13 +103,13 @@
       "area": "beyond",
       "drawCalls": 90,
       "triangles": 9726,
-      "fps": 50,
+      "fps": 46,
       "pose": {
         "area": "beyond",
         "x": 0,
         "z": 9.6,
         "yaw": 0,
-        "ax": 0.7971839999999993,
+        "ax": 0.7918719999999998,
         "c": 0,
         "mode": "perspective",
         "slicePoints": 12,
@@ -121,7 +121,7 @@
       "area": "unbound",
       "drawCalls": 29,
       "triangles": 2724,
-      "fps": 50,
+      "fps": 54,
       "pose": {
         "area": "corridor",
         "room": "C",
@@ -142,7 +142,7 @@
       "area": "unknown",
       "drawCalls": 17,
       "triangles": 2048,
-      "fps": 60,
+      "fps": 50,
       "pose": {
         "area": "unknown",
         "x": 0,

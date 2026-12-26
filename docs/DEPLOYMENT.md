@@ -29,7 +29,7 @@
    - `f144326` `BEYOND EUCLID V1.0 (seed README)`
    - `c38e211` `BEYOND EUCLID V1.0: genuinely computed non-Euclidean exploration world`（98 个文件）
 4. `gh api -X POST repos/leasurey/beyond-euclid/pages -f build_type=workflow`：Pages 已启用，`https_enforced: true`，`html_url: https://leasurey.github.io/beyond-euclid/`。
-5. 工作流运行 `51945866220`（push 触发）：`build` 成功、`deploy` 成功，状态 `completed/success`。
+5. 工作流运行 `51945866220`（push 触发）：`build` 成功、`deploy` 成功，状态 `completed/success`。随后补充文档与线上验证脚本（提交 `f7bd079`，同样经 API 推送，109 个文件）触发第二次运行 `51946420372`，同样 `build: success / deploy: success`；第二次部署完成后重新运行 `verify_live.mjs` 结果不变（HTTP 200、七区加载、观察面板断言全真、0 error、0 失败请求）。
 6. 线上验证（`bohr/qa/verify_live.mjs`，Edge 159 无头 + ANGLE D3D11，1280×720，结果写入 `bohr/qa/live-report.json`，截图 `bohr/qa/live/*.png`）：
 
 | 检查 | 结果 |
