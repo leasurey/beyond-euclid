@@ -1,6 +1,6 @@
 {
   "url": "https://leasurey.github.io/beyond-euclid/",
-  "time": "2026-12-26T19:51:27.785Z",
+  "time": "2026-12-27T02:22:04.176Z",
   "steps": [
     {
       "step": "nexus",
@@ -16,7 +16,7 @@
         "transitioning": false,
         "cursorMode": false,
         "touch": false,
-        "fps": 60.042610885144256,
+        "fps": 56.16889405384469,
         "renderScale": 1,
         "drawCalls": 69,
         "triangles": 18532,
@@ -24,9 +24,9 @@
           "visited": 0,
           "totalAreas": 6,
           "discoveries": 0,
-          "totalSeconds": 1.6487
+          "totalSeconds": 1.3986000000000007
         },
-        "frame": 111,
+        "frame": 78,
         "prompt": null
       }
     },
@@ -35,7 +35,7 @@
       "area": "expanding",
       "drawCalls": 6,
       "triangles": 246172,
-      "fps": 41,
+      "fps": 50,
       "pose": {
         "area": "expanding",
         "x0": 1,
@@ -58,6 +58,7 @@
         "edges": 5100,
         "snaps": 0,
         "recenters": 0,
+        "geoUpdates": 0,
         "anchorDist": 0
       }
     },
@@ -66,7 +67,7 @@
       "area": "return",
       "drawCalls": 10,
       "triangles": 39560,
-      "fps": 46,
+      "fps": 60,
       "pose": {
         "area": "return",
         "x1": 0,
@@ -88,7 +89,7 @@
       "area": "paradox",
       "drawCalls": 18,
       "triangles": 1500,
-      "fps": 54,
+      "fps": 60,
       "pose": {
         "area": "paradox",
         "room": "A",
@@ -109,13 +110,13 @@
       "area": "beyond",
       "drawCalls": 90,
       "triangles": 9726,
-      "fps": 39,
+      "fps": 50,
       "pose": {
         "area": "beyond",
         "x": 0,
         "z": 9.6,
         "yaw": 0,
-        "ax": 0.8024640000000002,
+        "ax": 0.7971519999999999,
         "c": 0,
         "mode": "perspective",
         "slicePoints": 12,
@@ -152,7 +153,7 @@
       "area": "unknown",
       "drawCalls": 17,
       "triangles": 2048,
-      "fps": 55,
+      "fps": 50,
       "pose": {
         "area": "unknown",
         "x": 0,

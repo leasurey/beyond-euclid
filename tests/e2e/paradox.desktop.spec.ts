@@ -53,5 +53,11 @@ test('03 research: a two-door loop, a three-room loop and a four-room tour close
   await expect.poll(async () => (await st(page)).task).toBe('complete');
   // completion feedback was shown (recorded by a MutationObserver: the toast itself is transient)
   await expect.poll(() => seenToasts(page)).toContain('完成 · 四室环游');
+  // path record / holonomy of the closed tour, and the aperture-clipped deeper copies
+  const end = await pose(page);
+  expect(end.loop).toContain('旋转 180.0°');
+  expect(end.loop).toContain('非平凡和乐');
+  expect(end.clipped).toBe(6);
+  expect(end.clipsValid).toBe(1);
   expect(errors).toEqual([]);
 });

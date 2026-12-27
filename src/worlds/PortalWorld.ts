@@ -15,6 +15,16 @@ import { disposeScene } from '../core/dispose';
 import { makeFloorTexture, makeGlyphTexture, makeLabelTexture } from '../core/textures';
 import { MeshBuilder, scaleRgb, type RGB } from '../core/MeshBuilder';
 import type { Actions, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
+import { makeWindow } from '../spatial/SpatialWindow';
+import { SpatialWindowRenderer } from '../spatial/SpatialWindowRenderer';
+import { doorFrameRects, doorGlowRects } from '../spatial/SpatialBoundary';
+import {
+  describeRigidMotion,
+  describeRigidMotionText,
+  loopMapping,
+  trailMapping,
+  type RigidMotionDescription,
+} from '../spatial/SpatialTraversal';
 import { AREAS } from './areas';
 import type { World, WorldHost } from './World';
 
@@ -91,10 +101,10 @@ export class PortalWorld implements World {
   private stepDist = 0;
 
   private protos = new Map<string, RoomProto>();
-  private copyCache = new Map<string, THREE.Group>();
+  private copyCache = new Map<string, { root: THREE.Group; windows: SpatialWindowRenderer }>();
   private copyRoot: THREE.Group | null = null;
   private copyDepth: number;
-  private biasedMats = new Map<string, THREE.Material>();
+  private windows = new SpatialWindowRenderer();
   private floorTex: THREE.Texture | null = null;
 
   private returnPoint: Vec3;
@@ -106,6 +116,8 @@ export class PortalWorld implements World {
   private portalTrail: string[] = [];
   private visitedRooms = new Set<string>();
   private discoveredCycles = new Set<string>();
+  /** Most recent closed walk: room sequence, portals and the rigid motion it composes to. */
+  private lastLoop: { rooms: string[]; portals: string[]; motion: RigidMotionDescription; text: string } | null = null;
 
   // corridor state
   private laps = 0;
@@ -325,19 +337,15 @@ export class PortalWorld implements World {
       })
       .sort((a, b) => a.u0 - b.u0);
     let cursor = 0;
-    // Ownership of the doorway reveal: the frame owns the wall-thickness edges around the
-    // opening. Its inner faces sit 0.02 m inside the opening (and its lintel starts 0.02 m
-    // below the header), so they never coincide with the wall's own cut faces — coplanar
-    // same-facing faces were the source of z-fighting on the door reveals. The jambs stop at
-    // the lintel so the two frame pieces do not overlap either.
-    const inset = 0.02;
+    // Ownership of the doorway reveal lives in spatial/SpatialBoundary: the frame owns the
+    // wall-thickness edges around the opening, its inner faces sit `inset` inside the
+    // opening (so they never coincide with the wall's cut faces) and the jambs stop at the lintel.
     for (const d of doorList) {
       piece(cursor, d.u0 - d.hw, 0, H);
       piece(d.u0 - d.hw, d.u0 + d.hw, d.y0 + d.hh, H);
-      // door frame (jambs + lintel), protruding slightly into the room
-      piece(d.u0 - d.hw - 0.18, d.u0 - d.hw + inset, 0, d.y0 + d.hh - inset, frame, -t, 0.06);
-      piece(d.u0 + d.hw - inset, d.u0 + d.hw + 0.18, 0, d.y0 + d.hh - inset, frame, -t, 0.06);
-      piece(d.u0 - d.hw - 0.18, d.u0 + d.hw + 0.18, d.y0 + d.hh - inset, d.y0 + d.hh + 0.18, frame, -t, 0.06);
+      for (const r of doorFrameRects(d.u0, d.y0, d.hw, d.hh, t)) {
+        piece(r.u1, r.u2, r.y1, r.y2, frame, r.dn0, r.dn1);
+      }
       cursor = d.u0 + d.hw;
     }
     piece(cursor, L, 0, H);
@@ -377,9 +385,10 @@ export class PortalWorld implements World {
       const y0 = d.origin[1];
       const hw = d.width / 2;
       const hh = d.height / 2;
-      // glowing strips on the inner faces of the jambs (attached to the frame edge, 0.02 m inside the opening)
-      addWorldBox(mb, pt(u0 - hw + 0.02, 0.06, 0.0), pt(u0 - hw + 0.055, y0 + hh - 0.02, 0.066), accent);
-      addWorldBox(mb, pt(u0 + hw - 0.055, 0.06, 0.0), pt(u0 + hw - 0.02, y0 + hh - 0.02, 0.066), accent);
+      // glowing strips on the inner faces of the jambs (owned together with the frame)
+      for (const r of doorGlowRects(u0, y0, hw, hh)) {
+        addWorldBox(mb, pt(r.u1, r.y1, r.dn0), pt(r.u2, r.y2, r.dn1), accent);
+      }
       // threshold
       addWorldBox(mb, pt(u0 - hw, 0.0, -0.16), pt(u0 + hw, 0.018, 0.2), accent);
     }
@@ -409,54 +418,42 @@ export class PortalWorld implements World {
       this.scene.remove(this.copyRoot);
       this.copyRoot = null;
     }
-    let root = this.copyCache.get(roomId);
-    if (!root) {
-      root = new THREE.Group();
+    let cached = this.copyCache.get(roomId);
+    if (!cached) {
+      const root = new THREE.Group();
       root.userData.roomId = roomId;
+      const windows = new SpatialWindowRenderer();
       const nodes = this.topo.visibleCopies(roomId, this.copyDepth);
+      const byVia = new Map<string, (typeof nodes)[number]>();
+      for (const n of nodes) byVia.set(n.via.join('>'), n);
       for (let index = 0; index < nodes.length; index++) {
         const node = nodes[index];
         const proto = this.protos.get(node.roomId);
         if (!proto) continue;
         const clone = proto.group.clone(true);
-        // Static copies live in one flat space; two shells placed by different portal chains can
-        // occupy the same cell (the visible room's holonomy is non-trivial). Bias each copy's
-        // fragments by its draw order so the nearer copy wins deterministically instead of
-        // z-fighting. Geometry is untouched — only the depth comparison is offset.
-        if (index > 0) this.biasCopyDepth(clone, index);
+        if (node.depth >= 2 && node.via.length > 0) {
+          // A copy beyond the first doorway is only reachable through the doorway of its
+          // parent copy. Clip it to the visibility pyramid of that opening (the window it is
+          // seen through), so two shells that share a box in flat space (non-trivial
+          // holonomy) never both draw in the same view. Geometry and transforms are untouched.
+          const parent = byVia.get(node.via.slice(0, -1).join('>'));
+          const portal = this.topo.portals.find((p) => p.id === node.via[node.via.length - 1]);
+          if (parent && portal) {
+            const forward = portal.from === parent.roomId;
+            const door = forward ? portal.doorwayFrom : portal.doorwayTo;
+            windows.addClippedCopy(clone, makeWindow(door, parent.transform), index);
+          }
+        }
         const m = new THREE.Matrix4().fromArray(node.transform);
         clone.applyMatrix4(m);
         root.add(clone);
       }
-      this.copyCache.set(roomId, root);
+      cached = { root, windows };
+      this.copyCache.set(roomId, cached);
     }
-    this.copyRoot = root;
-    this.scene.add(root);
-  }
-
-  /** Per-copy material clones carrying a small polygon offset (units scale with copy order). */
-  private biasCopyDepth(clone: THREE.Object3D, rank: number): void {
-    clone.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.material) return;
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      mesh.material = Array.isArray(mesh.material)
-        ? mats.map((m) => this.biasedMaterial(m, rank))
-        : this.biasedMaterial(mats[0], rank);
-    });
-  }
-
-  private biasedMaterial(material: THREE.Material, rank: number): THREE.Material {
-    const key = `${material.uuid}:${rank}`;
-    const cached = this.biasedMats.get(key);
-    if (cached) return cached;
-    const copy = material.clone();
-    copy.polygonOffset = true;
-    copy.polygonOffsetFactor = 0;
-    copy.polygonOffsetUnits = rank * 4;
-    copy.needsUpdate = true;
-    this.biasedMats.set(key, copy);
-    return copy;
+    this.copyRoot = cached.root;
+    this.windows = cached.windows;
+    this.scene.add(cached.root);
   }
 
   onEnter(): void {
@@ -610,6 +607,8 @@ export class PortalWorld implements World {
     const bob = Math.sin(this.bobPhase) * 0.025 * Math.min(1, Math.hypot(this.vel.x, this.vel.z) / 3);
     this.camera.position.set(this.pos[0], EYE_HEIGHT + bob, this.pos[2]);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
+    // Spatial windows: refresh the visibility pyramid of every clipped deeper copy from the eye.
+    this.windows.update([this.pos[0], this.pos[1] + bob, this.pos[2]]);
 
     // arrow gizmo (corridor): drawn relative to the camera, orientation = carried direction
     if (this.gizmo) {
@@ -677,6 +676,16 @@ export class PortalWorld implements World {
         // shown at once, and the research completion toast must stay on top (as in 05).
         if (this.kind === 'paradox') {
           this.submitParadoxCycle(len, this.roomTrail.slice(j, j + len), this.portalTrail.slice(j, j + len));
+        }
+        // Path record: compose the loop's doorway mappings into the holonomy element it realises.
+        if (this.kind === 'paradox') {
+          const loopRooms = this.roomTrail.slice(j, j + len + 1);
+          const loopPortals = this.portalTrail.slice(j, j + len);
+          const defs = loopPortals.map((pid) => this.topo.portals.find((x) => x.id === pid));
+          if (defs.every((d): d is Portal => !!d)) {
+            const motion = describeRigidMotion(loopMapping(loopRooms.slice(0, loopPortals.length + 1), defs));
+            this.lastLoop = { rooms: loopRooms, portals: loopPortals, motion, text: describeRigidMotionText(motion) };
+          }
         }
         this.roomTrail = this.roomTrail.slice(j + 1);
         this.portalTrail = this.portalTrail.slice(j + 1);
@@ -748,6 +757,17 @@ export class PortalWorld implements World {
     this.submitCorridorHolonomy();
   }
 
+  /** Cumulative mapping of the walked trail, relative to the chart of the trail's first room. */
+  private trailMotionText(): string {
+    const steps: { portal: Portal; fromRoom: string }[] = [];
+    for (let k = 0; k < this.portalTrail.length; k++) {
+      const portal = this.topo.portals.find((x) => x.id === this.portalTrail[k]);
+      if (portal) steps.push({ portal, fromRoom: this.roomTrail[k] });
+    }
+    if (steps.length === 0) return '恒等映射（尚未穿门，仍在起始房间自身的图表中）';
+    return describeRigidMotionText(describeRigidMotion(trailMapping(steps)));
+  }
+
   private buildObservation(room: RoomDef): ObservationData {
     const info = this.info;
     const [W, H, D] = room.size;
@@ -767,6 +787,15 @@ export class PortalWorld implements World {
       const neighbours = this.topo.neighbors(room.id);
       fields.push({ label: '邻接', value: neighbours.map((n) => `${n.room}（经 ${n.portal.id}）`).join(' · ') || '无' });
       fields.push({ label: '环路检测', value: 'A–B 双门 2 环（pAB1 与 pAB2）· A–B–C 3 环 · A–B–C–D 4 环' });
+      fields.push({
+        label: '路径记录',
+        value:
+          this.roomTrail.length > 1
+            ? `${this.roomTrail.join(' → ')}（穿过 ${this.portalTrail.length} 扇门：${this.portalTrail.join(' · ')}）`
+            : `${room.id} · 尚未穿门`,
+      });
+      fields.push({ label: '当前映射', value: this.trailMotionText() });
+      if (this.lastLoop) fields.push({ label: '最近闭环', value: `${this.lastLoop.rooms.join(' → ')}：${this.lastLoop.text}` });
       formula =
         `局部度量：ds² = dx² + dy² + dz²（欧氏，K = 0）\n` +
         `粘合：T = F_to · Ry(π) · Rz(twist) · F_fromᵀ（刚体等距，不改变局部形状）\n` +
@@ -882,6 +911,10 @@ export class PortalWorld implements World {
       laps: this.laps,
       visited: [...this.visitedRooms].sort().join(' '),
       nearDoor: this.nearDoor?.portal.id ?? 'none',
+      clipped: this.windows.count,
+      clipsValid: this.windows.clipsValid() ? 1 : 0,
+      path: this.roomTrail.join('>'),
+      loop: this.lastLoop ? this.lastLoop.text : 'none',
     };
   }
 
@@ -900,6 +933,7 @@ export class PortalWorld implements World {
     this.scene.clear();
     this.protos.clear();
     this.copyCache.clear();
+    this.windows.clear();
     this.copyRoot = null;
     this.gizmo = null;
     this.floorTex = null;

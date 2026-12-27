@@ -60,6 +60,10 @@ const WORLD_RIM: Vec3 = norm3([-0.55, -0.3, -0.78]);
 const GEO_RINGS = 37;
 
 const RING_RADIUS = 1.15;
+/** Geodesic-beam exhibit: two rays leave the ground below the spawn point with a 20° angle. */
+const BEAM_HALF_ANGLE = (10 * Math.PI) / 180;
+const BEAM_RADII = [1, 2, 3];
+const BEAM_MAX_R = 3;
 
 /**
  * 01 THE EXPANDING — three-dimensional hyperbolic space H^3 (K = -1, R = 1).
@@ -106,6 +110,8 @@ export class HyperbolicWorld implements World {
   private geoTube: TubeBuffer | null = null;
   private geoPoints: Vec3[] = [];
   private geoUpdates = 0;
+  /** Geodesic-beam exhibit data (start point and its two ray directions, world chart). */
+  private beam: { start: Vec4; dirA: Vec4; dirB: Vec4 } | null = null;
   private sun: THREE.DirectionalLight | null = null;
   private rim: THREE.DirectionalLight | null = null;
   private measurement = { type: 'measure', gate: 0, beacon: 0, alignment: 0, facing: 0 };
@@ -274,6 +280,50 @@ export class HyperbolicWorld implements World {
       [1, 0.74, 0.36],
     );
     scene.add(new THREE.Mesh(mbRing.build(), createSpaceBasicMaterial(this.uniforms, { vertexColors: true, toneMapped: false, transparent: true, opacity: 0.9 })));
+
+    /* ---- geodesic-beam exhibit: same start, 20° apart, separation grows like sinh ---- */
+    {
+      const start = H.exp(origin, u0, -eyeDrop + 0.02);
+      const fg = mnorm4(H.transportVector(f0, origin, start));
+      const rg = mnorm4(H.transportVector(this.r, origin, start));
+      const ca = Math.cos(BEAM_HALF_ANGLE);
+      const sa = Math.sin(BEAM_HALF_ANGLE);
+      const dirA = mnorm4(add4(scale4(fg, ca), scale4(rg, sa)));
+      const dirB = mnorm4(add4(scale4(fg, ca), scale4(rg, -sa)));
+      this.beam = { start, dirA, dirB };
+      const mbBeam = new MeshBuilder();
+      const chartRadius = (q: Vec3, intrinsic: number): number => {
+        const r2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
+        return Math.max((intrinsic * (1 - r2)) / 2, 0.0004);
+      };
+      const rays: [Vec4, RGB][] = [
+        [dirA, [0.45, 0.95, 1.0]],
+        [dirB, [1.0, 0.72, 0.42]],
+      ];
+      for (const [dir, col] of rays) {
+        const pts: Vec3[] = [];
+        for (let i = 0; i <= 36; i++) pts.push(H.project(H.exp(start, dir, 0.12 + ((BEAM_MAX_R - 0.12) * i) / 36)));
+        mbBeam.tube(pts, (i) => chartRadius(pts[i], 0.024), 5, col, col);
+      }
+      for (const r of BEAM_RADII) {
+        const a = H.exp(start, dirA, r);
+        const b = H.exp(start, dirB, r);
+        const g = H.geodesic(a, b);
+        const rung: Vec3[] = [];
+        for (let i = 0; i <= 10; i++) rung.push(H.project(g.at((g.length * i) / 10)));
+        mbBeam.tube(rung, (i) => chartRadius(rung[i], 0.016), 4, [0.88, 0.96, 0.92], [0.88, 0.96, 0.92]);
+        for (const p of [a, b]) {
+          const q = H.project(p);
+          mbBeam.octa(q, chartRadius(q, 0.07), [0.96, 0.98, 1.0]);
+        }
+      }
+      scene.add(
+        new THREE.Mesh(
+          mbBeam.build(),
+          createSpaceBasicMaterial(this.uniforms, { vertexColors: true, toneMapped: false, transparent: true, opacity: 0.9 }),
+        ),
+      );
+    }
 
     // arcade posts standing on the ring, rising along the transported vertical
     for (let k = 0; k < 8; k++) {
@@ -645,6 +695,17 @@ export class HyperbolicWorld implements World {
         note: `${this.target.note}。它在当前球极图表中偏离视点的表观欧氏距离为 ${euclidChart.toFixed(3)}（共形压缩，非真实距离）。`,
       };
     }
+    let beamInfo: { label: string; value: string } | null = null;
+    if (this.beam) {
+      const b = this.beam;
+      const theta = 2 * BEAM_HALF_ANGLE;
+      const sep = (r: number): number => H.distance(H.exp(b.start, b.dirA, r), H.exp(b.start, b.dirB, r));
+      const euclid = (r: number): number => 2 * r * Math.sin(theta / 2);
+      beamInfo = {
+        label: `测地线束 · 张角 ${((theta * 180) / Math.PI).toFixed(1)}°`,
+        value: `r = 2：两束相距 ${sep(2).toFixed(3)} m（欧氏同角直线 ${euclid(2).toFixed(3)} m）· r = 3：${sep(3).toFixed(3)} m（欧氏 ${euclid(3).toFixed(3)} m）· d(r) = arcosh(cosh²r − sinh²r·cos θ)`,
+      };
+    }
     const observation: ObservationData = {
       areaName: '01 · THE EXPANDING · 扩张之境',
       geometryLabel: this.info.geometryLabel,
@@ -661,6 +722,8 @@ export class HyperbolicWorld implements World {
         { label: '范数校验', value: `−x₀² + x₁² + x₂² + x₃² = ${normCheck.toFixed(6).replace('-', '−')}（应为 −1）`, mono: true },
         { label: '庞加莱球', value: `u = (${f3(ball)})  |u| = ${br.toFixed(4)}（实时图表以视点为原点，共形压缩后 |u| = tanh(d/2)）`, mono: true },
         { label: '共形因子', value: `λ(u) = 2/(1 − |u|²) = ${lambda.toFixed(3)}（球内 1 m 图表长度 = ${lambda.toFixed(3)} m 双曲长度）`, mono: true },
+        { label: '参照尺', value: `内在 1.000 m 的尺在当前图表中长 ${(1 / lambda).toFixed(3)} m（图表长度 = 内在长度 / λ；越靠球边界显示越短，真实长度始终是 1.000 m）` },
+        ...(beamInfo ? [beamInfo] : []),
         { label: '切向量', value: `v̂ = (${f3(forward)})`, mono: true },
         { label: '距出发点', value: `d₀ = ${dStart.toFixed(3)} 双曲单位（R = 1；欧氏对照：同样步数在 E³ 中仍是 ${dStart.toFixed(3)} m）` },
         { label: '测地线', value: `过观察点、沿 v̂ 的测地线 γ(s) = cosh(s)·p + sinh(s)·v̂` },

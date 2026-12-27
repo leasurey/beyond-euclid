@@ -66,7 +66,7 @@ npm install
 npm run dev        # 开发服务器 http://127.0.0.1:5173
 npm run build      # tsc --noEmit && vite build → dist/
 npm run preview    # 预览构建产物 http://127.0.0.1:4173
-npm test           # Vitest 单元测试（118 个，11 个文件）
+npm test           # Vitest 单元测试（132 个，13 个文件）
 npm run test:e2e   # 构建 + Playwright 端到端（34 个；需系统 Edge/Chrome，可用 EDGE_PATH 指定）
 ```
 
@@ -85,10 +85,12 @@ src/core/                  Engine(WebGL/自适应分辨率/统计) · Input · A
                            SpaceMaterial(GPU 等距变换材质) · MeshBuilder · textures · dispose · types
 src/geometry/              linalg · EuclideanSpace · HyperbolicSpace(+{4,3,5}蜂窝、立方体中心轨道) · SphericalSpace(+600-cell) · FourD · GeometrySpace
 src/topology/              TopologySpace（房间、门、粘合变换、穿越、视野拷贝、环路）
+src/spatial/               SpatialMapping · SpatialWindow · SpatialVisibility · SpatialWindowRenderer ·
+                           SpatialBoundary · SpatialTraversal（空间映射、门洞窗口与孔径裁剪、路径和乐）
 src/worlds/                areas(注册表) · NexusWorld · HyperbolicWorld · SphericalWorld · PortalWorld(03/05) · FourDWorld · UnknownWorld
 src/ui/                    UI.ts（HUD/面板/菜单/记录/触控）· styles.css
 tests/                     geometry · topology · game · campaign · survey-route · sphere/paradox/beyond/final-quest
-                           · portal-copies · tube-buffer（Vitest，共 118 个）
+                           · portal-copies · tube-buffer · spatial · beam（Vitest，共 132 个）
 tests/e2e/                 desktop · mobile · game.desktop · foyer.desktop · survey.desktop/mobile ·
                            return · paradox · beyond · unbound · core（Playwright，共 34 个）
 bohr/qa/                   实测脚本与记录（perf.json、pw_*.log、e2e 截图、reborn_check.mjs）
