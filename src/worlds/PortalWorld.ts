@@ -94,6 +94,7 @@ export class PortalWorld implements World {
   private copyCache = new Map<string, THREE.Group>();
   private copyRoot: THREE.Group | null = null;
   private copyDepth: number;
+  private biasedMats = new Map<string, THREE.Material>();
   private floorTex: THREE.Texture | null = null;
 
   private returnPoint: Vec3;
@@ -324,13 +325,19 @@ export class PortalWorld implements World {
       })
       .sort((a, b) => a.u0 - b.u0);
     let cursor = 0;
+    // Ownership of the doorway reveal: the frame owns the wall-thickness edges around the
+    // opening. Its inner faces sit 0.02 m inside the opening (and its lintel starts 0.02 m
+    // below the header), so they never coincide with the wall's own cut faces — coplanar
+    // same-facing faces were the source of z-fighting on the door reveals. The jambs stop at
+    // the lintel so the two frame pieces do not overlap either.
+    const inset = 0.02;
     for (const d of doorList) {
       piece(cursor, d.u0 - d.hw, 0, H);
       piece(d.u0 - d.hw, d.u0 + d.hw, d.y0 + d.hh, H);
       // door frame (jambs + lintel), protruding slightly into the room
-      piece(d.u0 - d.hw - 0.18, d.u0 - d.hw, 0, d.y0 + d.hh + 0.18, frame, -t, 0.06);
-      piece(d.u0 + d.hw, d.u0 + d.hw + 0.18, 0, d.y0 + d.hh + 0.18, frame, -t, 0.06);
-      piece(d.u0 - d.hw - 0.18, d.u0 + d.hw + 0.18, d.y0 + d.hh, d.y0 + d.hh + 0.18, frame, -t, 0.06);
+      piece(d.u0 - d.hw - 0.18, d.u0 - d.hw + inset, 0, d.y0 + d.hh - inset, frame, -t, 0.06);
+      piece(d.u0 + d.hw - inset, d.u0 + d.hw + 0.18, 0, d.y0 + d.hh - inset, frame, -t, 0.06);
+      piece(d.u0 - d.hw - 0.18, d.u0 + d.hw + 0.18, d.y0 + d.hh - inset, d.y0 + d.hh + 0.18, frame, -t, 0.06);
       cursor = d.u0 + d.hw;
     }
     piece(cursor, L, 0, H);
@@ -370,9 +377,9 @@ export class PortalWorld implements World {
       const y0 = d.origin[1];
       const hw = d.width / 2;
       const hh = d.height / 2;
-      // glowing strips on the inner faces of the jambs
-      addWorldBox(mb, pt(u0 - hw, 0.06, 0.0), pt(u0 - hw + 0.035, y0 + hh, 0.066), accent);
-      addWorldBox(mb, pt(u0 + hw - 0.035, 0.06, 0.0), pt(u0 + hw, y0 + hh, 0.066), accent);
+      // glowing strips on the inner faces of the jambs (attached to the frame edge, 0.02 m inside the opening)
+      addWorldBox(mb, pt(u0 - hw + 0.02, 0.06, 0.0), pt(u0 - hw + 0.055, y0 + hh - 0.02, 0.066), accent);
+      addWorldBox(mb, pt(u0 + hw - 0.055, 0.06, 0.0), pt(u0 + hw - 0.02, y0 + hh - 0.02, 0.066), accent);
       // threshold
       addWorldBox(mb, pt(u0 - hw, 0.0, -0.16), pt(u0 + hw, 0.018, 0.2), accent);
     }
@@ -407,10 +414,16 @@ export class PortalWorld implements World {
       root = new THREE.Group();
       root.userData.roomId = roomId;
       const nodes = this.topo.visibleCopies(roomId, this.copyDepth);
-      for (const node of nodes) {
+      for (let index = 0; index < nodes.length; index++) {
+        const node = nodes[index];
         const proto = this.protos.get(node.roomId);
         if (!proto) continue;
         const clone = proto.group.clone(true);
+        // Static copies live in one flat space; two shells placed by different portal chains can
+        // occupy the same cell (the visible room's holonomy is non-trivial). Bias each copy's
+        // fragments by its draw order so the nearer copy wins deterministically instead of
+        // z-fighting. Geometry is untouched — only the depth comparison is offset.
+        if (index > 0) this.biasCopyDepth(clone, index);
         const m = new THREE.Matrix4().fromArray(node.transform);
         clone.applyMatrix4(m);
         root.add(clone);
@@ -419,6 +432,31 @@ export class PortalWorld implements World {
     }
     this.copyRoot = root;
     this.scene.add(root);
+  }
+
+  /** Per-copy material clones carrying a small polygon offset (units scale with copy order). */
+  private biasCopyDepth(clone: THREE.Object3D, rank: number): void {
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mesh.material = Array.isArray(mesh.material)
+        ? mats.map((m) => this.biasedMaterial(m, rank))
+        : this.biasedMaterial(mats[0], rank);
+    });
+  }
+
+  private biasedMaterial(material: THREE.Material, rank: number): THREE.Material {
+    const key = `${material.uuid}:${rank}`;
+    const cached = this.biasedMats.get(key);
+    if (cached) return cached;
+    const copy = material.clone();
+    copy.polygonOffset = true;
+    copy.polygonOffsetFactor = 0;
+    copy.polygonOffsetUnits = rank * 4;
+    copy.needsUpdate = true;
+    this.biasedMats.set(key, copy);
+    return copy;
   }
 
   onEnter(): void {
@@ -615,10 +653,6 @@ export class PortalWorld implements World {
     for (let j = this.roomTrail.length - 3; j >= 0; j--) {
       if (this.roomTrail[j] === newRoom) {
         const len = this.roomTrail.length - 1 - j;
-        // report the closed loop before the one-time discoveries (a repeated loop still counts for tasks)
-        if (this.kind === 'paradox') {
-          this.submitParadoxCycle(len, this.roomTrail.slice(j, j + len), this.portalTrail.slice(j, j + len));
-        }
         if (len === 2) {
           const two = this.portalTrail.slice(j, j + 2);
           if (two[0] !== two[1]) {
@@ -638,6 +672,11 @@ export class PortalWorld implements World {
             this.discoveredCycles.add('len4');
             this.host.discover('paradox-cycle4', '03 · 四室大环：A → B → C → D → A 绕行一周回到起点');
           }
+        }
+        // Report the closed loop after the one-time discovery notices: only two toasts are
+        // shown at once, and the research completion toast must stay on top (as in 05).
+        if (this.kind === 'paradox') {
+          this.submitParadoxCycle(len, this.roomTrail.slice(j, j + len), this.portalTrail.slice(j, j + len));
         }
         this.roomTrail = this.roomTrail.slice(j + 1);
         this.portalTrail = this.portalTrail.slice(j + 1);

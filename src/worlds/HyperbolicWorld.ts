@@ -21,6 +21,7 @@ import {
 } from '../geometry/linalg';
 import { disposeScene } from '../core/dispose';
 import { MeshBuilder, addBox, h3Placer, mixRgb, type RGB } from '../core/MeshBuilder';
+import { TubeBuffer } from '../core/TubeBuffer';
 import { createSpaceBasicMaterial, createSpaceStandardMaterial, createSpaceUniforms, setSpaceView, type SpaceUniforms } from '../core/SpaceMaterial';
 import type { Actions, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
 import { AREAS } from './areas';
@@ -55,6 +56,8 @@ const lorentzInverse = (m: Mat4): Mat4 => {
 
 const WORLD_LIGHT: Vec3 = norm3([0.34, 0.8, 0.42]);
 const WORLD_RIM: Vec3 = norm3([-0.55, -0.3, -0.78]);
+/** Rings of the live geodesic guide (37 samples, 4 sides): fixed capacity for TubeBuffer. */
+const GEO_RINGS = 37;
 
 const RING_RADIUS = 1.15;
 
@@ -98,6 +101,11 @@ export class HyperbolicWorld implements World {
   private geoDirty = true;
   private lastGeoP: Vec4 = [0, 0, 0, 0];
   private lastGeoQ: Vec4 = [0, 0, 0, 0];
+  // Fixed-topology tube for the live geodesic guide: ring positions are rewritten in place
+  // (no BufferGeometry allocation per frame). See core/TubeBuffer.
+  private geoTube: TubeBuffer | null = null;
+  private geoPoints: Vec3[] = [];
+  private geoUpdates = 0;
   private sun: THREE.DirectionalLight | null = null;
   private rim: THREE.DirectionalLight | null = null;
   private measurement = { type: 'measure', gate: 0, beacon: 0, alignment: 0, facing: 0 };
@@ -377,8 +385,10 @@ export class HyperbolicWorld implements World {
     // dynamic geodesic to the selected target (observation mode only):
     // vertices are rebuilt in the LIVE chart (this.p), so they are shaded with the
     // view-only isometry g — not with g·worldT (that would apply worldT twice).
+    this.geoTube = new TubeBuffer(GEO_RINGS, 4);
+    this.geoPoints = Array.from({ length: GEO_RINGS }, (): Vec3 => [0, 0, 0]);
     this.geoMesh = new THREE.Mesh(
-      new THREE.BufferGeometry(),
+      this.geoTube.geometry,
       createSpaceBasicMaterial(this.viewUniforms, { color: 0xffd08a, toneMapped: false, transparent: true, opacity: 0.98 }),
     );
     this.geoMesh.frustumCulled = false;
@@ -432,29 +442,24 @@ export class HyperbolicWorld implements World {
   }
 
   private rebuildGeodesic(target: Landmark): void {
-    if (!this.geoMesh) return;
+    if (!this.geoMesh || !this.geoTube) return;
     const H = this.H;
     const q = mulMat4Vec(this.worldT, target.point);
     const geo = H.geodesic(this.p, q);
-    const seg = 36;
+    const seg = GEO_RINGS - 1;
     // start the guide line slightly ahead of the eye so it never fills the view
     const s0 = Math.min(0.55, geo.length * 0.4);
-    const pts: Vec3[] = [];
-    for (let i = 0; i <= seg; i++) pts.push(H.project(geo.at(s0 + ((geo.length - s0) * i) / seg)));
-    const mb = new MeshBuilder();
-    mb.tube(
-      pts,
-      (i) => {
-        const qq = pts[i];
-        const r2 = qq[0] * qq[0] + qq[1] * qq[1] + qq[2] * qq[2];
-        return (0.008 * (1 - r2)) / 2;
-      },
-      4,
-      [1, 0.82, 0.52],
-      [1, 0.82, 0.52],
-    );
-    this.geoMesh.geometry.dispose();
-    this.geoMesh.geometry = mb.build();
+    for (let i = 0; i <= seg; i++) {
+      const pt = H.project(geo.at(s0 + ((geo.length - s0) * i) / seg));
+      this.geoPoints[i] = pt; // same array slot: the tube buffer only reads it
+    }
+    // Same ring/radius convention as MeshBuilder.tube, written into the existing buffers.
+    this.geoTube.update(this.geoPoints, (i) => {
+      const qq = this.geoPoints[i];
+      const r2 = qq[0] * qq[0] + qq[1] * qq[1] + qq[2] * qq[2];
+      return (0.008 * (1 - r2)) / 2;
+    });
+    this.geoUpdates++;
     this.lastGeoP = [...this.p] as Vec4;
     this.lastGeoQ = q;
     this.geoDirty = false;
@@ -722,6 +727,7 @@ export class HyperbolicWorld implements World {
       edges: this.stats.edges,
       snaps: this.snaps,
       recenters: this.recenters,
+      geoUpdates: this.geoUpdates,
       anchorDist: this.H.distance(this.p, mulMat4Vec(this.patchT, [1, 0, 0, 0])),
     };
   }
@@ -763,6 +769,7 @@ export class HyperbolicWorld implements World {
       this.geoMesh.geometry.dispose();
       this.geoMesh = null;
     }
+    this.geoTube = null;
     disposeScene(this.scene);
     this.scene.clear();
   }

@@ -494,7 +494,18 @@ export class TopologySpace {
    * through a doorway of A occupies the space right behind that doorway.
    */
   visibleCopies(startRoom: string, depth = 2): CopyNode[] {
-    const out: CopyNode[] = [{ roomId: startRoom, transform: identity4(), depth: 0, via: [] }];
+    const out: CopyNode[] = [];
+    // Two different paths can compose to the same room with the same rigid transform
+    // (e.g. A→B→A through two different doors). Keeping both would draw the whole room
+    // twice with identical depth and cause z-fighting, so each (room, transform) is kept once.
+    const seen = new Set<string>();
+    const push = (node: CopyNode): void => {
+      const key = `${node.roomId}|${node.transform.map((v) => Math.round(v * 1e4)).join(',')}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(node);
+    };
+    push({ roomId: startRoom, transform: identity4(), depth: 0, via: [] });
     const walk = (roomId: string, transform: Mat4, d: number, via: string[], lastPortal: string): void => {
       if (d >= depth) return;
       for (const portal of this.portalsOf(roomId)) {
@@ -511,7 +522,7 @@ export class TopologySpace {
         }
         const composed = mulMat4(transform, step);
         const nextVia = [...via, portal.id];
-        out.push({ roomId: nextRoom, transform: composed, depth: d + 1, via: nextVia });
+        push({ roomId: nextRoom, transform: composed, depth: d + 1, via: nextVia });
         // Self-loop corridors keep nesting copies; other cycles stop after one lap.
         if (portal.from === portal.to || !via.includes(portal.id)) walk(nextRoom, composed, d + 1, nextVia, portal.id);
       }

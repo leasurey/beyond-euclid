@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { goto, hold, look, pose, st, waitArea, watchErrors } from './helpers';
+import { goto, hold, look, pose, seenToasts, st, waitArea, watchErrors, watchToasts } from './helpers';
 
 /**
  * 03 THE PARADOX research side quest. Loops are closed by real key movement through the
@@ -45,11 +45,13 @@ test('03 research: a two-door loop, a three-room loop and a four-room tour close
   await task('paradox-tour');
 
   // --- four-room tour: A → B → C → D → A, each leg through the north door ---
+  await watchToasts(page);
   await through(6, 1.2, 0, 'B');
   await through(6, 1.2, 0, 'C');
   await through(6, 1.2, 0, 'D');
   await through(6, 1.2, 0, 'A');
   await expect.poll(async () => (await st(page)).task).toBe('complete');
-  await expect(page.locator('#toasts')).toContainText('完成 · 四室环游');
+  // completion feedback was shown (recorded by a MutationObserver: the toast itself is transient)
+  await expect.poll(() => seenToasts(page)).toContain('完成 · 四室环游');
   expect(errors).toEqual([]);
 });

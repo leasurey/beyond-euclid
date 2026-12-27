@@ -66,8 +66,8 @@ npm install
 npm run dev        # 开发服务器 http://127.0.0.1:5173
 npm run build      # tsc --noEmit && vite build → dist/
 npm run preview    # 预览构建产物 http://127.0.0.1:4173
-npm test           # Vitest 单元测试（47 个）
-npm run test:e2e   # 构建 + Playwright 端到端（21 个；需系统 Edge/Chrome，可用 EDGE_PATH 指定）
+npm test           # Vitest 单元测试（118 个，11 个文件）
+npm run test:e2e   # 构建 + Playwright 端到端（34 个；需系统 Edge/Chrome，可用 EDGE_PATH 指定）
 ```
 
 URL 参数：`?area=expanding|return|paradox|beyond|unbound|unknown|nexus` 直接进入某区；`?touch=1|0` 强制触控/非触控界面；`?quality=low`。
@@ -87,10 +87,12 @@ src/geometry/              linalg · EuclideanSpace · HyperbolicSpace(+{4,3,5}�
 src/topology/              TopologySpace（房间、门、粘合变换、穿越、视野拷贝、环路）
 src/worlds/                areas(注册表) · NexusWorld · HyperbolicWorld · SphericalWorld · PortalWorld(03/05) · FourDWorld · UnknownWorld
 src/ui/                    UI.ts（HUD/面板/菜单/记录/触控）· styles.css
-tests/                     geometry.test.ts · topology.test.ts · game.test.ts（Vitest）
-tests/e2e/                 desktop.spec.ts · mobile.spec.ts · game.desktop.spec.ts · helpers.ts（Playwright）
-bohr/qa/                   实测脚本与记录（perf.json、pw_*.log、e2e 截图）
-docs/                      MATH.md · TESTING.md · CHECKLIST.md · DEPLOYMENT.md
+tests/                     geometry · topology · game · campaign · survey-route · sphere/paradox/beyond/final-quest
+                           · portal-copies · tube-buffer（Vitest，共 118 个）
+tests/e2e/                 desktop · mobile · game.desktop · foyer.desktop · survey.desktop/mobile ·
+                           return · paradox · beyond · unbound · core（Playwright，共 34 个）
+bohr/qa/                   实测脚本与记录（perf.json、pw_*.log、e2e 截图、reborn_check.mjs）
+docs/                      MATH.md · TESTING.md · CHECKLIST.md · DEPLOYMENT.md · PHASE-2.md · REBORN-1.1.md
 .github/workflows/         deploy-pages.yml（typecheck + 单测 + 构建 → GitHub Pages）
 ```
 

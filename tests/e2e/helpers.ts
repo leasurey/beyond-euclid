@@ -112,6 +112,28 @@ export async function setSlider(page: Page, id: string, value: number): Promise<
   await page.waitForTimeout(450);
 }
 
+/**
+ * Record every text that appears in the toast stack from now on (toasts live ~3.4 s, so an
+ * assertion made after slower steps can miss one that was really shown).
+ */
+export async function watchToasts(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __seenToasts?: string[] };
+    w.__seenToasts = [];
+    const el = document.getElementById('toasts');
+    if (!el) return;
+    new MutationObserver(() => w.__seenToasts!.push(el.textContent ?? '')).observe(el, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+}
+
+export async function seenToasts(page: Page): Promise<string> {
+  return page.evaluate(() => (window as unknown as { __seenToasts?: string[] }).__seenToasts?.join(' | ') ?? '');
+}
+
 /** Collect console errors and uncaught exceptions for the whole test. */
 export function watchErrors(page: Page): string[] {
   const errors: string[] = [];
