@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import { AudioEngine } from '../core/AudioEngine';
 import { Engine, webglSupported, type EngineStats } from '../core/Engine';
 import { ExplorationLog } from '../core/ExplorationLog';
@@ -27,6 +28,10 @@ const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimation
  * build with progress → enter). Also exposes a debug API for automated tests.
  */
 export class App implements WorldHost {
+  get renderer(): THREE.WebGLRenderer {
+    return this.engine.renderer;
+  }
+
   readonly engine: Engine;
   readonly ui: UI;
   readonly input: Input;
@@ -563,7 +568,8 @@ export class App implements WorldHost {
     const look = this.input.consumeLook();
     const key = CONSOLE_ORDER.map((_, index) => this.input.consume(`Digit${index + 1}`)).indexOf(true);
     const picking = key >= 0 && ((this.taskId === 'triangulate' && this.worldId === 'expanding')
-      || (this.taskId === 'sphere-choice' && this.worldId === 'return'));
+      || (this.taskId === 'sphere-choice' && this.worldId === 'return')
+      || (this.taskId === 'paradox-sight' && this.worldId === 'paradox'));
     // The 300 ms cooldown protects E from double taps. Digit choices are a different control:
     // an explicit 1/2/3 key press must never be swallowed just because it followed another one
     // quickly (e.g. retrying a wrong gate within 300 ms).

@@ -6,6 +6,8 @@ import type { Actions, AreaId, AreaInfo, FrameOutput, InputSnapshot, LookDelta }
 export interface WorldHost {
   readonly campaign: boolean;
   readonly touch: boolean;
+  /** Renderer, for worlds that render a view-only observation window into a render target. */
+  readonly renderer: THREE.WebGLRenderer;
   readonly signals: number;
   sideProgress(id: string): number;
   lockReason(area: AreaId): string | null;

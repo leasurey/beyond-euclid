@@ -92,6 +92,8 @@ export interface CrossResult {
   /** Rotation part of the transition (maps `from` room vectors to `to` room vectors). */
   rotation: Mat3;
   preserveView: boolean;
+  /** True when the crossing went through the portal's `to` doorway (against the gluing direction). */
+  reverse: boolean;
 }
 
 export interface Cycle {
@@ -448,30 +450,36 @@ export class TopologySpace {
    */
   tryCross(roomId: string, prev: Vec3, next: Vec3): CrossResult | null {
     for (const portal of this.portalsOf(roomId)) {
-      const isFrom = portal.from === roomId;
-      const door = isFrom ? portal.doorwayFrom : portal.doorwayTo;
-      const matrix = isFrom ? portal.matrix : portal.inverse;
-      const sPrev = dot3(sub3(prev, door.origin), door.fwd);
-      const sNext = dot3(sub3(next, door.origin), door.fwd);
-      if (!(sPrev < 0 && sNext >= 0)) continue;
-      const t = sPrev / (sPrev - sNext);
-      const hit: Vec3 = [
-        prev[0] + (next[0] - prev[0]) * t,
-        prev[1] + (next[1] - prev[1]) * t,
-        prev[2] + (next[2] - prev[2]) * t,
-      ];
-      const rel = sub3(hit, door.origin);
-      const along = dot3(rel, door.right);
-      const up = dot3(rel, door.up);
-      const tol = 1e-6;
-      if (Math.abs(along) <= door.width / 2 + tol && up >= -door.height / 2 - tol && up <= door.height / 2 + tol) {
-        const rotated = layerRotation(matrix, portal.twist);
-        return {
-          portal,
-          position: applyAffine(matrix, next),
-          rotation: rotated,
-          preserveView: portal.preserveView,
-        };
+      // A doorway belongs to a room either as its `from` side or as its `to` side. A self-loop
+      // portal (twisted corridor) owns two doorways in the same room, so both directions are
+      // tested: walking out through the `to` doorway crosses the gluing backwards.
+      const candidates: { door: Doorway; matrix: Mat4; reverse: boolean }[] = [];
+      if (portal.from === roomId) candidates.push({ door: portal.doorwayFrom, matrix: portal.matrix, reverse: false });
+      if (portal.to === roomId) candidates.push({ door: portal.doorwayTo, matrix: portal.inverse, reverse: true });
+      for (const { door, matrix, reverse } of candidates) {
+        const sPrev = dot3(sub3(prev, door.origin), door.fwd);
+        const sNext = dot3(sub3(next, door.origin), door.fwd);
+        if (!(sPrev < 0 && sNext >= 0)) continue;
+        const t = sPrev / (sPrev - sNext);
+        const hit: Vec3 = [
+          prev[0] + (next[0] - prev[0]) * t,
+          prev[1] + (next[1] - prev[1]) * t,
+          prev[2] + (next[2] - prev[2]) * t,
+        ];
+        const rel = sub3(hit, door.origin);
+        const along = dot3(rel, door.right);
+        const up = dot3(rel, door.up);
+        const tol = 1e-6;
+        if (Math.abs(along) <= door.width / 2 + tol && up >= -door.height / 2 - tol && up <= door.height / 2 + tol) {
+          const rotated = layerRotation(matrix, portal.twist);
+          return {
+            portal,
+            position: applyAffine(matrix, next),
+            rotation: rotated,
+            preserveView: portal.preserveView,
+            reverse,
+          };
+        }
       }
     }
     return null;

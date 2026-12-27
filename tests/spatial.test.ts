@@ -209,5 +209,43 @@ describe('spatial traversal: path record and loop holonomy', () => {
   });
 });
 
+describe('doorway crossings (tryCross) in both directions', () => {
+  it('a normal portal reports reverse crossings and the inverse rotation', () => {
+    const topo = buildParadoxTopology();
+    const fwd = topo.tryCross('A', [6, 1.6, 1.2], [6, 1.6, -0.05]);
+    expect(fwd?.portal.id).toBe('pAB1');
+    expect(fwd?.reverse).toBe(false);
+    // returning through the same doorway from B (its `to` side, the west wall) is a reverse crossing with T⁻¹
+    const back = topo.tryCross('B', [1.2, 1.6, 6], [-0.05, 1.6, 6]);
+    expect(back?.portal.id).toBe('pAB1');
+    expect(back?.reverse).toBe(true);
+    expect(back?.position[0]).toBeCloseTo(6, 1);
+  });
+
+  it('the twisted corridor can be crossed forwards and backwards; the carried rotation flips sign', () => {
+    const topo = buildTwistedCorridorTopology();
+    const p = topo.portals[0];
+    const fwd = topo.tryCross('C', [2.5, 1.6, 27.6], [2.5, 1.6, 28.05]);
+    expect(fwd?.portal.id).toBe('twist');
+    expect(fwd?.reverse).toBe(false);
+    const back = topo.tryCross('C', [2.5, 1.6, 0.6], [2.5, 1.6, -0.05]);
+    expect(back?.portal.id).toBe('twist');
+    expect(back?.reverse).toBe(true);
+    // R(reverse) = R(forward)ᵀ on the carried vector
+    const a: Vec3 = [0.3, 0.5, -0.81];
+    const rotFwd = fwd!.rotation;
+    const rotBack = back!.rotation;
+    const rot = (m: number[], v: Vec3): Vec3 => [
+      m[0] * v[0] + m[3] * v[1] + m[6] * v[2],
+      m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
+      m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
+    ];
+    const round = rot(rotBack as unknown as number[], rot(rotFwd as unknown as number[], a));
+    for (let i = 0; i < 3; i++) expect(round[i]).toBeCloseTo(a[i], 9);
+    // one forward + one backward crossing = identity rotation on the arrow
+    void p;
+  });
+});
+
 // keep THREE import used for type completeness of the plane helpers in future extensions
 void THREE;

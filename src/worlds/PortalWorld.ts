@@ -491,7 +491,7 @@ export class PortalWorld implements World {
     const cross = this.topo.tryCross(this.roomId, this.pos, attempt);
     if (cross) {
       const p: Portal = cross.portal;
-      const wasFrom = p.from === this.roomId;
+      const wasFrom = !cross.reverse;
       const newRoom = wasFrom ? p.to : p.from;
       if (!cross.preserveView) {
         const cp = Math.cos(this.pitch);
@@ -529,21 +529,23 @@ export class PortalWorld implements World {
     let nearInfo: { portal: Portal; side: WallId } | null = null;
     let nearDist = 3.2;
     for (const portal of this.topo.portals) {
-      let door: Doorway | null = null;
-      if (portal.from === this.roomId) door = portal.doorwayFrom;
-      else if (portal.to === this.roomId) door = portal.doorwayTo;
-      if (!door) continue;
-      const rel: Vec3 = [attempt[0] - door.origin[0], attempt[1] - door.origin[1], attempt[2] - door.origin[2]];
-      const along = dot3(rel, door.right);
-      const s = dot3(rel, door.fwd);
-      const hw = door.width / 2;
-      const hh = door.height / 2;
-      if (Math.abs(along) < hw - 0.05 && Math.abs(rel[1]) < hh - 0.02 && s < 0 && s > -1.1) {
-        allow = wallSideOfDoor(door);
-      }
-      if (s > -nearDist && s < 0.35 && Math.abs(along) < hw + 0.4) {
-        nearDist = Math.abs(s);
-        nearInfo = { portal, side: wallSideOfDoor(door) };
+      // self-loop portals (twisted corridor) own both doorways in the room: test each of them
+      const doors: Doorway[] = [];
+      if (portal.from === this.roomId) doors.push(portal.doorwayFrom);
+      if (portal.to === this.roomId) doors.push(portal.doorwayTo);
+      for (const door of doors) {
+        const rel: Vec3 = [attempt[0] - door.origin[0], attempt[1] - door.origin[1], attempt[2] - door.origin[2]];
+        const along = dot3(rel, door.right);
+        const s = dot3(rel, door.fwd);
+        const hw = door.width / 2;
+        const hh = door.height / 2;
+        if (Math.abs(along) < hw - 0.05 && Math.abs(rel[1]) < hh - 0.02 && s < 0 && s > -1.1) {
+          allow = wallSideOfDoor(door);
+        }
+        if (s > -nearDist && s < 0.35 && Math.abs(along) < hw + 0.4) {
+          nearDist = Math.abs(s);
+          nearInfo = { portal, side: wallSideOfDoor(door) };
+        }
       }
     }
     const margin = 0.3;
@@ -594,7 +596,28 @@ export class PortalWorld implements World {
     } else if (this.nearDoor) {
       const otherId = this.nearDoor.portal.from === this.roomId ? this.nearDoor.portal.to : this.nearDoor.portal.from;
       const other = this.topo.room(otherId);
-      this.promptText = this.kind === 'corridor' ? `继续前行 · 通向同一条走廊（扭转 90°）` : `穿过门洞 · 前方是 ${other.id} · ${other.name}`;
+      if (this.kind === 'paradox' && this.host.taskId === 'paradox-sight') {
+        // Sight-inference task: the visitor looks through the opening and picks the room behind it.
+        // `seen` is the geometric fact (the room glued on the far side); the answer is compared by Expedition.
+        const choices = this.sightChoices(room.id);
+        this.promptText = `透过这扇门看到的是：${choices
+          .map((id, i) => `${i + 1} ${this.topo.room(id).name}`)
+          .join(' · ')}（按数字键选择）`;
+        if (actions.signal !== undefined) {
+          const choice = choices[Math.max(0, Math.min(choices.length - 1, Math.floor(actions.signal)))];
+          if (choice) {
+            this.host.submit({
+              type: 'paradox-sight',
+              portal: this.nearDoor.portal.id,
+              from: room.id,
+              choice,
+              seen: otherId,
+            });
+          }
+        }
+      } else {
+        this.promptText = this.kind === 'corridor' ? `继续前行 · 通向同一条走廊（扭转 90°）` : `穿过门洞 · 前方是 ${other.id} · ${other.name}`;
+      }
     } else {
       this.promptText = null;
     }
@@ -726,11 +749,13 @@ export class PortalWorld implements World {
    */
   private submitCorridorHolonomy(): void {
     const task = this.host.taskId;
-    if (task !== 'unbound-turn' && task !== 'unbound-closure') return;
+    if (task !== 'unbound-turn' && task !== 'unbound-return' && task !== 'unbound-closure') return;
     const order = ((this.laps % 4) + 4) % 4;
     const angleDeg = (Math.acos(clamp(dot3(this.arrowDir, this.arrowInit), -1, 1)) * 180) / Math.PI;
     const event = { type: 'unbound-lap' as const, laps: this.laps, order, angleDeg: Number(angleDeg.toFixed(2)) };
     if (task === 'unbound-turn' && Math.abs(this.laps) >= 1 && (order === 1 || order === 3) && Math.abs(angleDeg - 90) <= 15) {
+      this.host.submit(event);
+    } else if (task === 'unbound-return' && Math.abs(this.laps) <= 3 && order === 0 && angleDeg <= 15) {
       this.host.submit(event);
     } else if (task === 'unbound-closure' && Math.abs(this.laps) >= 4 && order === 0 && angleDeg <= 15) {
       this.host.submit(event);
@@ -755,6 +780,21 @@ export class PortalWorld implements World {
     }
     // the completion toast is raised last so it stays on top of the discovery notices
     this.submitCorridorHolonomy();
+  }
+
+  /** Three answer options for the sight-inference task: the other rooms of the four-room complex. */
+  private sightChoices(roomId: string): string[] {
+    const out: string[] = [];
+    for (const id of ['B', 'C', 'D', 'A']) {
+      if (id === roomId) continue;
+      try {
+        this.topo.room(id);
+      } catch {
+        continue;
+      }
+      out.push(id);
+    }
+    return out.slice(0, 3);
   }
 
   /** Cumulative mapping of the walked trail, relative to the chart of the trail's first room. */

@@ -148,6 +148,22 @@ const paradoxStages: Stage[] = [
         : { solved: false, feedback: '闭环里有重复的门或房间，未经过全部四个房间。' };
     },
   },
+  {
+    id: 'paradox-sight', area: 'paradox', title: '看门识室', goal: '走到一扇门旁，透过门洞看清另一侧是哪一个房间，再按数字键选出它',
+    hints: {
+      1: '贴近一扇门（约 2.4 m 内），提示会列出三个房间名称；透过门洞用肉眼判断另一侧是哪一间。',
+      2: '镜门（回廊北门）另一侧透出来的是静默室；序厅北门与东门另一侧都是回廊。',
+      3: '站在门前看清门洞后的房间，按对应的数字键（1–3）提交答案。',
+    },
+    check: (event) => {
+      if (event.type !== 'paradox-sight' || typeof event.choice !== 'string' || typeof event.seen !== 'string') {
+        return { solved: false, feedback: '走到一扇门旁，透过门洞选择房间编号。' };
+      }
+      return event.choice === event.seen
+        ? true
+        : { solved: false, feedback: `透过 ${typeof event.portal === 'string' ? event.portal : '这扇门'} 看到的不是 ${event.choice}，再仔细看一次门洞后方的房间。` };
+    },
+  },
 ];
 
 /** Check a recorded cross-section against the shape the active 04 task asks for. */
@@ -204,6 +220,18 @@ const unboundStages: Stage[] = [
       : { solved: false, feedback: '箭头还没有相对初始方向转过 90°。' },
   },
   {
+    id: 'unbound-return', area: 'unbound', title: '方向复原', goal: '不绕满四圈：选择路线让携带箭头先回到初始方向（反向穿门一步会抵消扭转）',
+    hints: {
+      1: '扭转门是双向的：从另一侧反向穿回去，粘合旋转 −90°，圈数 −1。',
+      2: '站在走廊北端的扭转门前，朝门洞方向倒着走回去：夹角从 90° 回到 0°，圈数回到 0。',
+      3: '背对走廊（面向北墙）按住 Shift+W 穿回扭转门一次，夹角回到 0° 且 |圈数| < 4 时任务自动记录。',
+    },
+    check: (event) => event.type === 'unbound-lap' && typeof event.laps === 'number' && Math.abs(event.laps) <= 3
+      && event.order === 0 && typeof event.angleDeg === 'number' && event.angleDeg <= 15
+      ? true
+      : { solved: false, feedback: '箭头还没有回到初始方向。提示：反向穿门一步会把刚才的 90° 扭转抵消掉。' },
+  },
+  {
     id: 'unbound-closure', area: 'unbound', title: '和乐闭合', goal: '继续穿过扭转门，直到携带箭头回到初始方向（四圈闭合）',
     hints: {
       1: '沿同一个方向继续穿过扭转门：两圈 180°，三圈 270°，四圈 360°。',
@@ -214,6 +242,36 @@ const unboundStages: Stage[] = [
       && event.order === 0 && typeof event.angleDeg === 'number' && event.angleDeg <= 15
       ? true
       : { solved: false, feedback: '箭头还没有回到初始方向（需要四圈闭合）。' },
+  },
+];
+
+/** 01 post-report research: the H³ landmark tasks (geodesic beam, remote observation window). */
+const expandingStages: Stage[] = [
+  {
+    id: 'beam', area: 'expanding', title: '测地线束', goal: '在出生点旁记录测地线束在 r = 3 处的实测间距',
+    hints: {
+      1: '出生点地面上的两条彩色光线从同一点出发、张角 20°，越走越远；它们旁边立着带横档的实验柱。',
+      2: '站在出生点圆环内（测地线束的起点），按 E 记录引擎算出的 r = 3 间距。',
+      3: '按 E 后读数应约为 2.64 m（欧氏同角直线只有约 1.04 m）。',
+    },
+    check: (event) => {
+      if (event.type !== 'beam-read') return { solved: false, feedback: '走到出生点的测地线束实验柱旁，按 E 记录读数。' };
+      const d = typeof event.d3 === 'number' ? event.d3 : NaN;
+      const expected = Math.acosh(Math.cosh(3) ** 2 - Math.sinh(3) ** 2 * Math.cos((20 * Math.PI) / 180));
+      if (!Number.isFinite(d)) return { solved: false, feedback: '没有读到有效的测地线间距。' };
+      return Math.abs(d - expected) <= 0.01 ? true : { solved: false, feedback: `读数 ${d.toFixed(3)} 与公式值 ${expected.toFixed(3)} 不符。` };
+    },
+  },
+  {
+    id: 'window', area: 'expanding', title: '远端观测窗口', goal: '走到观察窗口前、让它进入视野，按 E 记录窗口里显示的远端站点',
+    hints: {
+      1: '出生点左前方有一块带金色边框的屏幕：它显示的是 4.6 远的另一处视点实时渲染出的同一片空间。',
+      2: '走到窗口前（约 2 m），让窗口位于视野中央。',
+      3: '面向窗口按 E：画面里有渲染帧且窗口在 22° 视角内时任务自动记录。',
+    },
+    check: (event) => (event.type === 'window-observe' && event.inView === true
+      ? true
+      : { solved: false, feedback: '站到观察窗口前并让它进入视野，再按 E 记录。' }),
   },
 ];
 
@@ -255,6 +313,7 @@ const coreStages: Stage[] = [
 
 /** Research side quests, one group per area, active after the report is filed. */
 const sideQuests: { area: AreaId; stages: Stage[] }[] = [
+  { area: 'expanding', stages: expandingStages },
   { area: 'return', stages: sphereStages },
   { area: 'paradox', stages: paradoxStages },
   { area: 'beyond', stages: beyondStages },
@@ -275,7 +334,7 @@ export class Expedition {
     this.logs = new LogManager(state);
     this.puzzles = new PuzzleSystem(state);
     this.hints = new HintSystem(state, this.puzzles);
-    for (const stage of [...stages, foyer, ...surveyStages, ...sphereStages, ...paradoxStages, ...beyondStages, ...unboundStages, ...coreStages]) {
+    for (const stage of [...stages, foyer, ...surveyStages, ...expandingStages, ...sphereStages, ...paradoxStages, ...beyondStages, ...unboundStages, ...coreStages]) {
       this.puzzles.register({ ...stage, onSolve: () => this.record(stage) });
     }
   }
@@ -311,11 +370,11 @@ export class Expedition {
     return null;
   }
 
-  /** Unsolved research steps in areas 02–05 (the core's own tasks are not counted). */
+  /** Unsolved research steps in areas 02–05 (01 landmark tasks and the core's own tasks are not counted). */
   private pendingResearch(): number {
     let remaining = 0;
     for (const group of sideQuests) {
-      if (group.area === 'unknown') continue;
+      if (group.area === 'unknown' || group.area === 'expanding') continue;
       for (const stage of group.stages) if (!this.puzzles.solved(stage.id)) remaining++;
     }
     return remaining;
@@ -378,7 +437,13 @@ export class Expedition {
           ? '岚、潮、星依次点亮。中继器位于岚与潮之间，两束信号等长、方向相反。在距起点 3.00 的校准环内，回望起点收到了回波。02 区归返之境已开放。'
           : '环门至光碑的测地距离为 1.95，中继器将它等分。回波在距环门 3.00 处重新锁定。图上的距离会压缩，测距仪读的是实际路程。' }, false);
     }
-    if (stage.id === 'sphere-route') {
+    if (stage.id === 'beam') {
+      this.logs.add({ id: 'experiment:beam', category: 'experiment', title: '01 · 测地线束报告', area: 'expanding',
+        text: '从同一点以 20° 张角出发的两条 H³ 测地线，在 r = 3 处相距 2.641 m，而欧氏同角直线只相距 1.042 m：负曲率让测地线以 sinh 速率分离，d(r) = 2 arsinh(sinh r · sin(θ/2))。' }, false);
+    } else if (stage.id === 'window') {
+      this.logs.add({ id: 'experiment:window', category: 'experiment', title: '01 · 远端观测窗口', area: 'expanding',
+        text: '观察窗口只负责显示：它用 H³ 等距变换把视点搬到 4.6 远的另一处，窗口里的画面连同窗口自身由同一套引擎实时渲染，所以窗口内部还会再出现窗口。' }, false);
+    } else if (stage.id === 'sphere-route') {
       this.discoveries.discover('return-sequence', { area: 'return', title: '四站大圆记录',
         text: '四个路标沿同一条大圆依次位于 π/2、π、3π/2 和 2π。球面上的回路在出发点闭合。' }, false);
     } else if (stage.id === 'sphere-loop') {
@@ -396,6 +461,9 @@ export class Expedition {
     } else if (stage.id === 'paradox-tour') {
       this.logs.add({ id: 'experiment:paradox', category: 'experiment', title: '03 · 拓扑闭环报告', area: 'paradox',
         text: '两门闭环、三室闭环与四室环游都在局部平坦的欧氏房间中完成。环路与和乐来自门洞的粘合方式，不是曲率。' }, false);
+    } else if (stage.id === 'paradox-sight') {
+      this.logs.add({ id: 'puzzle:paradox-sight', category: 'puzzle', title: '03 · 看门识室', area: 'paradox',
+        text: '透过门洞看到的永远是刚体粘合后的那一侧房间：序厅北门与东门后是回廊，镜门后是静默室，静默室西门后是序厅。' }, false);
     } else if (stage.id === 'beyond-tetra') {
       this.logs.add({ id: 'puzzle:beyond-tetra', category: 'puzzle', title: '04 · 截面：四面体', area: 'beyond',
         text: '超平面只削到超立方体的一个顶角时，截面是四面体（4 顶点 / 6 棱 / 4 面）。' }, false);
@@ -408,6 +476,9 @@ export class Expedition {
     } else if (stage.id === 'unbound-turn') {
       this.logs.add({ id: 'puzzle:unbound-turn', category: 'puzzle', title: '05 · 扭转门 · 90°', area: 'unbound',
         text: '穿过一次扭转门，携带的方向向量被粘合旋转了 90°；相机本身不滚动。' }, false);
+    } else if (stage.id === 'unbound-return') {
+      this.logs.add({ id: 'puzzle:unbound-return', category: 'puzzle', title: '05 · 方向复原', area: 'unbound',
+        text: '从另一侧反向穿过扭转门一次，粘合旋转 −90° 抵消了之前的 90°：0° 既是空路径、也是回路两端的互逆和乐。' }, false);
     } else if (stage.id === 'unbound-closure') {
       this.logs.add({ id: 'experiment:unbound', category: 'experiment', title: '05 · 拓扑和乐报告', area: 'unbound',
         text: '四圈之后 4 × 90° = 360°，携带向量回到初始方向；和乐以 4 为阶，来自走廊两端的扭转粘合而不是曲率。' }, false);

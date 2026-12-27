@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { HyperbolicSpace } from '../src/geometry/HyperbolicSpace';
 import { add4, mnorm4, scale4, type Vec4 } from '../src/geometry/linalg';
+import { Expedition } from '../src/game/Expedition';
+import { GameState } from '../src/game/GameState';
+import { SaveManager } from '../src/game/SaveManager';
 
 const DEG = Math.PI / 180;
 
@@ -34,5 +37,46 @@ describe('H³ geodesic beams (negative curvature made visible)', () => {
     expect(sep(3) / euclid(3)).toBeGreaterThan(sep(1) / euclid(1));
     // and the ratio keeps growing with r (exponential divergence of geodesics in H³)
     expect(sep(4) / euclid(4)).toBeGreaterThan(sep(3) / euclid(3));
+  });
+});
+
+function storage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() { return items.size; },
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => { items.set(key, value); },
+    removeItem: (key) => { items.delete(key); },
+    clear: () => items.clear(),
+    key: (i) => [...items.keys()][i] ?? null,
+  };
+}
+
+function afterReport() {
+  const run = new Expedition(new GameState(new SaveManager(storage())));
+  run.state.newGame(true);
+  run.enter('nexus');
+  run.debugSolve(['foyer', 'sync', 'triangulate', 'bridge', 'calibrate', 'report']);
+  return run;
+}
+
+describe('01 post-report landmark tasks (energy: beam, observation window)', () => {
+  it('accepts only the engine separation at r = 3 and an in-view remote observation', () => {
+    const run = afterReport();
+    expect(run.activeFor('expanding')?.id).toBe('beam');
+    // the 02-05 research gate is independent of these 01 tasks
+    expect(run.lockReason('unknown')).toContain('还剩 13 步');
+    const wrong = run.submit('expanding', { type: 'beam-read', d3: 1.042 });
+    expect(wrong?.solved).toBe(false);
+    expect(wrong?.feedback).toContain('2.641');
+    expect(run.state.hasSolvedPuzzle('beam')).toBe(false);
+    expect(run.submit('expanding', { type: 'beam-read', d3: 2.6414 })?.solved).toBe(true);
+    expect(run.activeFor('expanding')?.id).toBe('window');
+    // an observation that was not in view (or recorded before a frame was rendered) is rejected
+    expect(run.submit('expanding', { type: 'window-observe', inView: false, dist: 2.0, cos: 0.2 })?.solved).toBe(false);
+    expect(run.submit('expanding', { type: 'window-observe', inView: true, dist: 1.4, cos: 0.96 })?.solved).toBe(true);
+    expect(run.activeFor('expanding')).toBeUndefined();
+    expect(run.state.current.progress.logs.some((entry) => entry.id === 'experiment:window')).toBe(true);
+    expect(run.lockReason('unknown')).toContain('还剩 13 步');
   });
 });

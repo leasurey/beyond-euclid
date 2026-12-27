@@ -66,7 +66,7 @@ npm install
 npm run dev        # 开发服务器 http://127.0.0.1:5173
 npm run build      # tsc --noEmit && vite build → dist/
 npm run preview    # 预览构建产物 http://127.0.0.1:4173
-npm test           # Vitest 单元测试（132 个，13 个文件）
+npm test           # Vitest 单元测试（136 个，13 个文件）
 npm run test:e2e   # 构建 + Playwright 端到端（34 个；需系统 Edge/Chrome，可用 EDGE_PATH 指定）
 ```
 
@@ -90,7 +90,7 @@ src/spatial/               SpatialMapping · SpatialWindow · SpatialVisibility 
 src/worlds/                areas(注册表) · NexusWorld · HyperbolicWorld · SphericalWorld · PortalWorld(03/05) · FourDWorld · UnknownWorld
 src/ui/                    UI.ts（HUD/面板/菜单/记录/触控）· styles.css
 tests/                     geometry · topology · game · campaign · survey-route · sphere/paradox/beyond/final-quest
-                           · portal-copies · tube-buffer · spatial · beam（Vitest，共 132 个）
+                           · portal-copies · tube-buffer · spatial · beam（Vitest，共 136 个）
 tests/e2e/                 desktop · mobile · game.desktop · foyer.desktop · survey.desktop/mobile ·
                            return · paradox · beyond · unbound · core（Playwright，共 34 个）
 bohr/qa/                   实测脚本与记录（perf.json、pw_*.log、e2e 截图、reborn_check.mjs）

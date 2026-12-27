@@ -64,6 +64,11 @@ const RING_RADIUS = 1.15;
 const BEAM_HALF_ANGLE = (10 * Math.PI) / 180;
 const BEAM_RADII = [1, 2, 3];
 const BEAM_MAX_R = 3;
+/** View-only observation window: intrinsic size and distance from the spawn chart point, remote eye distance. */
+const WIN_DIST = 2.15;
+const WIN_WIDTH = 1.35;
+const WIN_HEIGHT = 0.9;
+const REMOTE_DIST = 4.6;
 
 /**
  * 01 THE EXPANDING — three-dimensional hyperbolic space H^3 (K = -1, R = 1).
@@ -112,6 +117,14 @@ export class HyperbolicWorld implements World {
   private geoUpdates = 0;
   /** Geodesic-beam exhibit data (start point and its two ray directions, world chart). */
   private beam: { start: Vec4; dirA: Vec4; dirB: Vec4 } | null = null;
+  /** Observation window: screen quad, remote view isometry (world chart), ping-pong render targets. */
+  private obsWindow: THREE.Mesh | null = null;
+  private obsCenter4: Vec4 | null = null;
+  private obsRemoteView: Mat4 | null = null;
+  private obsRT: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
+  private obsFlip = 0;
+  private obsFrames = 0;
+  private obsTick = 0;
   private sun: THREE.DirectionalLight | null = null;
   private rim: THREE.DirectionalLight | null = null;
   private measurement = { type: 'measure', gate: 0, beacon: 0, alignment: 0, facing: 0 };
@@ -151,6 +164,38 @@ export class HyperbolicWorld implements World {
         return `校准 · 距环门 ${gate.toFixed(2)} / 3.00 · ${status}`;
       },
       onInteract: () => this.host.submit(this.measurement),
+    },
+    {
+      id: 'beam', radius: 2.6,
+      distance: () => (this.beam ? this.H.distance(this.p, mulMat4Vec(this.worldT, this.beam.start)) : Infinity),
+      enabled: () => this.host.taskId === 'beam',
+      prompt: () => '测地线束 · 记录 r = 3 间距',
+      onInteract: () => {
+        if (!this.beam) return;
+        const b = this.beam;
+        const d3 = this.H.distance(this.H.exp(b.start, b.dirA, 3), this.H.exp(b.start, b.dirB, 3));
+        this.host.submit({ type: 'beam-read', d3: Number(d3.toFixed(4)) });
+      },
+    },
+    {
+      id: 'window', radius: 1.6,
+      distance: () => (this.obsCenter4 ? this.H.distance(this.p, mulMat4Vec(this.worldT, this.obsCenter4)) : Infinity),
+      enabled: () => this.host.taskId === 'window',
+      prompt: () => '观察窗口 · 记录远端观测',
+      onInteract: () => {
+        if (!this.obsCenter4) return;
+        const wLive = mulMat4Vec(this.worldT, this.obsCenter4);
+        const dist = this.H.distance(this.p, wLive);
+        const to = this.H.log(this.p, wLive).direction;
+        const n = Math.sqrt(Math.max(mdot(to, to), 1e-12));
+        const cos = mdot(to, this.f) / n;
+        this.host.submit({
+          type: 'window-observe',
+          dist: Number(dist.toFixed(3)),
+          cos: Number(cos.toFixed(3)),
+          inView: cos >= Math.cos((22 * Math.PI) / 180) && dist <= 3.2 && this.obsFrames > 0,
+        });
+      },
     },
   ];
   private stats = { vertices: 0, edges: 0, edgeLength: 0, cutoff: 0 };
@@ -323,6 +368,56 @@ export class HyperbolicWorld implements World {
           createSpaceBasicMaterial(this.uniforms, { vertexColors: true, toneMapped: false, transparent: true, opacity: 0.9 }),
         ),
       );
+    }
+
+    /* ---- view-only observation window: an RT screen rendered from a remote H³ pose ---- */
+    {
+      const dir = mnorm4(add4(scale4(f0, 0.9), add4(scale4(u0, 0.05), scale4(this.r, -0.42))));
+      const center4 = H.exp(origin, dir, WIN_DIST);
+      this.obsCenter4 = center4;
+      // remote eye: a fixed pose in the world chart looking back at the spawn area
+      const rdir = mnorm4(add4(scale4(f0, 0.72), add4(scale4(u0, 0.16), scale4(this.r, 0.62))));
+      const q = H.exp(origin, rdir, REMOTE_DIST);
+      const qf = mnorm4(H.log(q, origin).direction);
+      const qu = mnorm4(H.transportVector(u0, origin, q));
+      this.obsRemoteView = H.viewMatrix(q, qf, qu);
+      const c = H.project(center4);
+      const k = (1 - (c[0] * c[0] + c[1] * c[1] + c[2] * c[2])) / 2; // chart length = intrinsic · (1 − |u|²)/2
+      const hw = (WIN_WIDTH / 2) * k;
+      const hh = (WIN_HEIGHT / 2) * k;
+      const cl = Math.hypot(c[0], c[1], c[2]) || 1;
+      const ch: Vec3 = [c[0] / cl, c[1] / cl, c[2] / cl];
+      const cr = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const rn0 = cr(ch, [0, 1, 0]);
+      const rn = Math.hypot(rn0[0], rn0[1], rn0[2]) || 1;
+      const right: Vec3 = [rn0[0] / rn, rn0[1] / rn, rn0[2] / rn];
+      const upq = cr(right, ch);
+      const cornerAt = (su: number, sv: number): Vec3 => [
+        c[0] + su * hw * right[0] + sv * hh * upq[0],
+        c[1] + su * hw * right[1] + sv * hh * upq[1],
+        c[2] + su * hw * right[2] + sv * hh * upq[2],
+      ];
+      const pos: number[] = [];
+      const uv: number[] = [];
+      for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as [number, number][]) {
+        const v = cornerAt(su, sv);
+        pos.push(v[0], v[1], v[2]);
+        uv.push(su < 0 ? 0 : 1, sv < 0 ? 0 : 1);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      const quad = new THREE.Mesh(geo, createSpaceBasicMaterial(this.uniforms, { color: 0xffffff, toneMapped: false }));
+      quad.visible = false;
+      quad.frustumCulled = false;
+      this.obsWindow = quad;
+      scene.add(quad);
+      const mbWin = new MeshBuilder();
+      const framePts: Vec3[] = [];
+      for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]] as [number, number][]) framePts.push(cornerAt(su, sv));
+      mbWin.tube(framePts, () => 0.006, 4, [1.0, 0.74, 0.36], [1.0, 0.74, 0.36]);
+      scene.add(new THREE.Mesh(mbWin.build(), createSpaceBasicMaterial(this.uniforms, { vertexColors: true, toneMapped: false })));
     }
 
     // arcade posts standing on the ring, rising along the transported vertical
@@ -620,6 +715,8 @@ export class HyperbolicWorld implements World {
     setSpaceView(this.uniforms, Uw);
     setSpaceView(this.viewUniforms, g);
     setSpaceView(this.patchUniforms, Up);
+    // view-only observation window: render the remote pose into its render target
+    this.renderObservationWindow(Uw, Up, g);
     // world-fixed lights: rotate the fixed world directions into the view chart
     const ldv = mulMat4Vec(Uw, [0, WORLD_LIGHT[0], WORLD_LIGHT[1], WORLD_LIGHT[2]]);
     const rdv = mulMat4Vec(Uw, [0, WORLD_RIM[0], WORLD_RIM[1], WORLD_RIM[2]]);
@@ -739,6 +836,73 @@ export class HyperbolicWorld implements World {
     return { observation, prompt: null, survey: this.survey?.display };
   }
 
+  /**
+   * Render the remote pose (a fixed H³ isometry of the world chart, 4.6 away, looking back
+   * at the spawn) into the observation window's ping-pong render target. The window shows
+   * the previous target while rendering the next one, so the window appears inside its own
+   * picture — the nesting is produced by the same engine, not by a painted texture.
+   */
+  private renderObservationWindow(Uw: Mat4, Up: Mat4, g: Mat4): void {
+    if (!this.obsWindow || !this.obsRemoteView) return;
+    if (!this.obsWindow.visible) {
+      const low = this.host.lowDetail();
+      const w = low ? 240 : 448;
+      const h = low ? 135 : 252;
+      const mk = (): THREE.WebGLRenderTarget => {
+        const rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
+        rt.texture.colorSpace = THREE.SRGBColorSpace;
+        return rt;
+      };
+      this.obsRT = [mk(), mk()];
+      this.obsWindow.visible = true;
+    }
+    if (!this.obsRT) return;
+    if ((this.obsTick++ & 1) !== 0) return;
+    const read = this.obsRT[this.obsFlip];
+    const write = this.obsRT[1 - this.obsFlip];
+    const material = this.obsWindow.material as THREE.MeshBasicMaterial;
+    if (material.map !== read.texture) {
+      const first = material.map === null;
+      material.map = read.texture;
+      if (first) material.needsUpdate = true;
+    }
+    const Vq = this.obsRemoteView;
+    const VqLive = mulMat4(Vq, lorentzInverse(this.worldT));
+    const renderer = this.host.renderer;
+    setSpaceView(this.uniforms, Vq);
+    setSpaceView(this.patchUniforms, mulMat4(VqLive, this.patchT));
+    setSpaceView(this.viewUniforms, VqLive);
+    const prevTarget = renderer.getRenderTarget();
+    const prevColor = renderer.getClearColor(new THREE.Color());
+    const prevAlpha = renderer.getClearAlpha();
+    // The screen is an instrument: widen its visibility range so the remote site (4.6 away)
+    // is not swallowed by the fog used for the observer's own depth cue.
+    const fog = this.scene.fog;
+    const fogNear = fog && fog instanceof THREE.Fog ? fog.near : 0;
+    const fogFar = fog && fog instanceof THREE.Fog ? fog.far : 0;
+    if (fog && fog instanceof THREE.Fog) {
+      fog.near = 6.5;
+      fog.far = 16;
+    }
+    renderer.setRenderTarget(write);
+    renderer.setClearColor(0x070b14, 1);
+    renderer.clear();
+    renderer.render(this.scene, this.camera);
+    if (fog && fog instanceof THREE.Fog) {
+      fog.near = fogNear;
+      fog.far = fogFar;
+    }
+    renderer.setRenderTarget(prevTarget);
+    renderer.setClearColor(prevColor, prevAlpha);
+    // restore the observer's own view for the main pass and show the freshly rendered frame
+    setSpaceView(this.uniforms, Uw);
+    setSpaceView(this.patchUniforms, Up);
+    setSpaceView(this.viewUniforms, g);
+    material.map = write.texture;
+    this.obsFlip = 1 - this.obsFlip;
+    this.obsFrames++;
+  }
+
   capturePose(): PlayerPose {
     return {
       position: this.H.project(this.p), yaw: 0, pitch: this.pitch,
@@ -791,6 +955,7 @@ export class HyperbolicWorld implements World {
       snaps: this.snaps,
       recenters: this.recenters,
       geoUpdates: this.geoUpdates,
+      obsFrames: this.obsFrames,
       anchorDist: this.H.distance(this.p, mulMat4Vec(this.patchT, [1, 0, 0, 0])),
     };
   }
@@ -833,6 +998,10 @@ export class HyperbolicWorld implements World {
       this.geoMesh = null;
     }
     this.geoTube = null;
+    if (this.obsRT) {
+      for (const rt of this.obsRT) rt.dispose();
+      this.obsRT = null;
+    }
     disposeScene(this.scene);
     this.scene.clear();
   }

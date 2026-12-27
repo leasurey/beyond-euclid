@@ -21,9 +21,9 @@ function storage(): Storage {
 /** 02–05 research steps that must be archived before the geometric core opens. */
 const RESEARCH_2_5 = [
   'sphere-route', 'sphere-loop', 'sphere-choice',
-  'paradox-pair', 'paradox-triple', 'paradox-tour',
+  'paradox-pair', 'paradox-triple', 'paradox-tour', 'paradox-sight',
   'beyond-tetra', 'beyond-trunc', 'beyond-hex',
-  'unbound-turn', 'unbound-closure',
+  'unbound-turn', 'unbound-return', 'unbound-closure',
 ];
 
 function afterReport() {
@@ -49,12 +49,17 @@ function bench(L: number) {
 }
 
 describe('05 research side quest (twisted-corridor holonomy)', () => {
-  it('asks for a 90° carried turn first, then a four-lap closure', () => {
+  it('asks for a 90° turn, then a short route back to the initial direction, then a four-lap closure', () => {
     const run = afterReport();
     expect(run.activeFor('unbound')?.id).toBe('unbound-turn');
     // a 180° state is not the requested 90° turn
     expect(run.submit('unbound', { type: 'unbound-lap', laps: 2, order: 2, angleDeg: 180 })?.solved).toBe(false);
     expect(run.submit('unbound', { type: 'unbound-lap', laps: 1, order: 1, angleDeg: 90 })?.solved).toBe(true);
+    expect(run.activeFor('unbound')?.id).toBe('unbound-return');
+    // walking on to a full loop is the closure stage, not the requested short way back
+    expect(run.submit('unbound', { type: 'unbound-lap', laps: 4, order: 0, angleDeg: 0 })?.solved).toBe(false);
+    // reversing one crossing removes the twist: 0° again with net laps 0
+    expect(run.submit('unbound', { type: 'unbound-lap', laps: 0, order: 0, angleDeg: 0 })?.solved).toBe(true);
     expect(run.activeFor('unbound')?.id).toBe('unbound-closure');
     // two and three laps are still short of closure
     expect(run.submit('unbound', { type: 'unbound-lap', laps: 2, order: 2, angleDeg: 180 })?.solved).toBe(false);
@@ -64,11 +69,15 @@ describe('05 research side quest (twisted-corridor holonomy)', () => {
     expect(run.submit('unbound', { type: 'unbound-lap', laps: 4, order: 0, angleDeg: 0 })?.solved).toBe(true);
     expect(run.activeFor('unbound')).toBeUndefined();
     expect(run.state.current.progress.logs.some((entry) => entry.id === 'experiment:unbound')).toBe(true);
+    expect(run.state.current.progress.logs.some((entry) => entry.id === 'puzzle:unbound-return')).toBe(true);
   });
 
-  it('accepts the opposite walking direction (negative laps) with the same carried angle', () => {
+  it('accepts the opposite walking direction (negative laps) for every stage', () => {
     const run = afterReport();
     expect(run.submit('unbound', { type: 'unbound-lap', laps: -1, order: 3, angleDeg: 90 })?.solved).toBe(true);
+    expect(run.activeFor('unbound')?.id).toBe('unbound-return');
+    expect(run.submit('unbound', { type: 'unbound-lap', laps: 0, order: 0, angleDeg: 0 })?.solved).toBe(true);
+    expect(run.activeFor('unbound')?.id).toBe('unbound-closure');
     expect(run.submit('unbound', { type: 'unbound-lap', laps: -4, order: 0, angleDeg: 0 })?.solved).toBe(true);
   });
 });
@@ -76,9 +85,9 @@ describe('05 research side quest (twisted-corridor holonomy)', () => {
 describe('06 geometric core (final research)', () => {
   it('stays locked until all 02–05 research steps are archived', () => {
     const run = afterReport();
-    expect(run.lockReason('unknown')).toBe('先在 02–05 区完成研究任务（还剩 11 步）');
+    expect(run.lockReason('unknown')).toBe('先在 02–05 区完成研究任务（还剩 13 步）');
     expect(run.activeFor('unknown')).toBeUndefined();
-    run.debugSolve(RESEARCH_2_5.slice(0, 10));
+    run.debugSolve(RESEARCH_2_5.slice(0, 12));
     expect(run.lockReason('unknown')).toBe('先在 02–05 区完成研究任务（还剩 1 步）');
     expect(run.activeFor('unknown')).toBeUndefined();
     run.debugSolve(RESEARCH_2_5);
@@ -111,6 +120,6 @@ describe('06 geometric core (final research)', () => {
     expect(run.state.current.progress.logs.some((entry) => entry.id === 'experiment:core')).toBe(true);
     // everything in the campaign is now archived
     expect(run.active).toBeUndefined();
-    expect(run.state.current.progress.solvedPuzzles.length).toBe(19);
+    expect(run.state.current.progress.solvedPuzzles.length).toBe(21);
   });
 });

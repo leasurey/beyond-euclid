@@ -50,7 +50,7 @@ test('03 research: a two-door loop, a three-room loop and a four-room tour close
   await through(6, 1.2, 0, 'C');
   await through(6, 1.2, 0, 'D');
   await through(6, 1.2, 0, 'A');
-  await expect.poll(async () => (await st(page)).task).toBe('complete');
+  await task('paradox-sight');
   // completion feedback was shown (recorded by a MutationObserver: the toast itself is transient)
   await expect.poll(() => seenToasts(page)).toContain('完成 · 四室环游');
   // path record / holonomy of the closed tour, and the aperture-clipped deeper copies
@@ -59,5 +59,18 @@ test('03 research: a two-door loop, a three-room loop and a four-room tour close
   expect(end.loop).toContain('非平凡和乐');
   expect(end.clipped).toBe(6);
   expect(end.clipsValid).toBe(1);
+
+  // --- sight inference: stand before the mirror door of C (pCD) and name the room seen through it ---
+  await through(6, 1.2, 0, 'B');
+  await through(6, 1.2, 0, 'C');
+  await place(6, 1.2, 0);
+  await expect(page.locator('#prompt-text')).toContainText('透过这扇门看到的是');
+  // options in room C are 1 B · 2 D · 3 A; the room behind C's north door is D (option 2)
+  await page.keyboard.press('1');
+  await expect.poll(() => seenToasts(page)).toContain('不是 B');
+  expect((await st(page)).task).toBe('paradox-sight');
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await st(page)).task).toBe('complete');
+  await expect.poll(() => seenToasts(page)).toContain('完成 · 看门识室');
   expect(errors).toEqual([]);
 });

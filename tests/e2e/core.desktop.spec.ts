@@ -33,9 +33,9 @@ test('06 geometric core: gate 06 opens after 02–05 research, the bench is cali
   await page.evaluate(() =>
     (window.__beyondEuclid as unknown as { debugGrant: (ids: string[]) => void }).debugGrant([
       'sphere-route', 'sphere-loop', 'sphere-choice',
-      'paradox-pair', 'paradox-triple', 'paradox-tour',
+      'paradox-pair', 'paradox-triple', 'paradox-tour', 'paradox-sight',
       'beyond-tetra', 'beyond-trunc', 'beyond-hex',
-      'unbound-turn', 'unbound-closure',
+      'unbound-turn', 'unbound-return', 'unbound-closure',
     ]),
   );
   await tp(page, -27, -15);

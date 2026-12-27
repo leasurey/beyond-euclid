@@ -1,6 +1,6 @@
 {
   "url": "https://leasurey.github.io/beyond-euclid/",
-  "time": "2026-12-27T02:22:04.176Z",
+  "time": "2026-12-27T03:01:30.762Z",
   "steps": [
     {
       "step": "nexus",
@@ -16,7 +16,7 @@
         "transitioning": false,
         "cursorMode": false,
         "touch": false,
-        "fps": 56.16889405384469,
+        "fps": 60.06587870567713,
         "renderScale": 1,
         "drawCalls": 69,
         "triangles": 18532,
@@ -24,9 +24,9 @@
           "visited": 0,
           "totalAreas": 6,
           "discoveries": 0,
-          "totalSeconds": 1.3986000000000007
+          "totalSeconds": 1.3662999999999998
         },
-        "frame": 78,
+        "frame": 91,
         "prompt": null
       }
     },
@@ -87,9 +87,9 @@
     {
       "step": "paradox",
       "area": "paradox",
-      "drawCalls": 18,
-      "triangles": 1500,
-      "fps": 60,
+      "drawCalls": 10,
+      "triangles": 39560,
+      "fps": 56,
       "pose": {
         "area": "paradox",
         "room": "A",
@@ -102,7 +102,11 @@
         "arrowZ": 0,
         "laps": 0,
         "visited": "A",
-        "nearDoor": "pDA"
+        "nearDoor": "pDA",
+        "clipped": 6,
+        "clipsValid": 1,
+        "path": "A",
+        "loop": "none"
       }
     },
     {
@@ -110,13 +114,13 @@
       "area": "beyond",
       "drawCalls": 90,
       "triangles": 9726,
-      "fps": 50,
+      "fps": 39,
       "pose": {
         "area": "beyond",
         "x": 0,
         "z": 9.6,
         "yaw": 0,
-        "ax": 0.7971519999999999,
+        "ax": 0.7864639999999997,
         "c": 0,
         "mode": "perspective",
         "slicePoints": 12,
@@ -132,7 +136,7 @@
       "area": "unbound",
       "drawCalls": 29,
       "triangles": 2724,
-      "fps": 60,
+      "fps": 50,
       "pose": {
         "area": "corridor",
         "room": "C",
@@ -145,7 +149,11 @@
         "arrowZ": 0,
         "laps": 0,
         "visited": "C",
-        "nearDoor": "none"
+        "nearDoor": "none",
+        "clipped": 2,
+        "clipsValid": 1,
+        "path": "C",
+        "loop": "none"
       }
     },
     {
@@ -153,7 +161,7 @@
       "area": "unknown",
       "drawCalls": 17,
       "triangles": 2048,
-      "fps": 50,
+      "fps": 60,
       "pose": {
         "area": "unknown",
         "x": 0,

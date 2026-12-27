@@ -60,8 +60,26 @@ describe('03 research side quest (paradox stages)', () => {
     expect(run.activeFor('paradox')?.id).toBe('paradox-tour');
     expect(run.submit('paradox', cycle(4, { rooms: 3, distinctRooms: false }))?.solved).toBe(false);
     expect(run.submit('paradox', cycle(4))?.solved).toBe(true);
-    expect(run.activeFor('paradox')).toBeUndefined();
+    expect(run.activeFor('paradox')?.id).toBe('paradox-sight');
     expect(run.state.current.progress.logs.some((entry) => entry.id === 'experiment:paradox')).toBe(true);
+  });
+
+  it('the sight-inference stage accepts only the room glued behind the watched doorway', () => {
+    const run = afterReport();
+    run.submit('paradox', cycle(2));
+    run.submit('paradox', cycle(3));
+    run.submit('paradox', cycle(4));
+    expect(run.activeFor('paradox')?.id).toBe('paradox-sight');
+    // naming the room you stand in (or the wrong side) is rejected
+    const wrong = run.submit('paradox', { type: 'paradox-sight', portal: 'pCD', from: 'C', choice: 'C', seen: 'D' });
+    expect(wrong?.solved).toBe(false);
+    expect(wrong?.feedback).toContain('不是 C');
+    expect(run.state.hasSolvedPuzzle('paradox-sight')).toBe(false);
+    // behind the mirror door of C (pCD) the gluing shows D
+    const right = run.submit('paradox', { type: 'paradox-sight', portal: 'pCD', from: 'C', choice: 'D', seen: 'D' });
+    expect(right?.solved).toBe(true);
+    expect(run.activeFor('paradox')).toBeUndefined();
+    expect(run.state.current.progress.logs.some((entry) => entry.id === 'puzzle:paradox-sight')).toBe(true);
   });
 
   it('paradox stages stay closed while the main line is unfinished', () => {
