@@ -31,6 +31,7 @@ export class UnknownWorld implements World {
   private bobPhase = 0;
   private stepDist = 0;
   private promptText: string | null = null;
+  private panelVisible = false;
 
   private euclid = new EuclideanSpace();
   private hyper = new HyperbolicSpace(1);
@@ -53,7 +54,7 @@ export class UnknownWorld implements World {
       prompt: () => {
         const r = this.results;
         const readout = `L = ${this.L.toFixed(2)} · S³ ${r.s.toFixed(1)}° / H³ ${r.h.toFixed(1)}°`;
-        return this.host.taskId === 'core-ignite' ? `启动几何核心 · ${readout}` : `记录曲率三角 · ${readout}`;
+        return this.host.taskId === 'core-ignite' ? `启动曲率核心 · ${readout}` : `记录曲率三角 · ${readout}`;
       },
       onInteract: () => {
         const task = this.host.taskId;
@@ -116,7 +117,7 @@ export class UnknownWorld implements World {
       scene.add(wall);
     }
 
-    progress(0.45, '安放实验台…');
+    progress(0.45, '安放校准台…');
     // central console pedestal
     const dark = new THREE.MeshStandardMaterial({ color: 0x17181d, roughness: 0.45, metalness: 0.55 });
     const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.3, 0.95, 48), dark);
@@ -199,11 +200,11 @@ export class UnknownWorld implements World {
   private bindPanel(): void {
     const panel = this.host.panel;
     panel.innerHTML = `
-      <h4>曲率实验台 · THE UNKNOWN</h4>
-      <div class="sub">取两条互相垂直、长度同为 L 的测地线作为直角边，连接两端点得到测地三角形。<br/>以下内角和与面积由三个几何引擎实时计算；按 <b>C</b> 可释放鼠标操作滑块。</div>
+      <h4>曲率核心 · 三重校准台</h4>
+      <div class="sub">取两条互相垂直、长度同为 L 的测地线作为直角边，连接两端点得到测地三角形。<br/>走到中央圆台旁操作 L：让球面盈余与双曲亏损同时越过核心阈值。按 <b>C</b> 可释放鼠标。</div>
       <div class="ctl"><label>边长 L</label><input id="uk-L" type="range" min="0.3" max="2.6" step="0.05" value="1.2" /><output id="uk-L-o">1.20</output></div>
       <div class="readout" id="uk-readout"></div>
-      <div class="note">实验性（V1）：仅提供入口与基础对照展示。曲率连续变化、动态切换模型、更高维实验等尚未实现。所有数值来自当前 L 的实时计算，随滑块变化。</div>
+      <div class="note">三条测地边与内角和由 E³、S³、H³ 三个真实引擎实时计算；读数随 L 连续变化。</div>
     `;
     this.slider = panel.querySelector<HTMLInputElement>('#uk-L');
     this.out = panel.querySelector<HTMLOutputElement>('#uk-L-o');
@@ -253,8 +254,15 @@ export class UnknownWorld implements World {
   }
 
   onEnter(): void {
-    this.host.setPanelOpen(true);
-    this.host.discover('unknown-enter', '06 · 未知之境：已进入实验区（曲率三角形实时对照，实验性）');
+    this.panelVisible = false;
+    this.host.setPanelOpen(false);
+    this.host.discover('unknown-enter', '06 · 曲率核心：三重曲率校准台已在中央圆台亮起');
+  }
+
+  private setPanelVisible(open: boolean): void {
+    if (open === this.panelVisible) return;
+    this.panelVisible = open;
+    this.host.setPanelOpen(open);
   }
 
   update(dt: number, input: InputSnapshot, look: LookDelta, _actions: Actions, time: number): FrameOutput {
@@ -305,6 +313,9 @@ export class UnknownWorld implements World {
     this.camera.position.set(this.pos.x, EYE + bob, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
 
+    // The calibration console appears beside the central plinth.
+    this.setPanelVisible(Math.hypot(this.pos.x, this.pos.z) < 5.4 && !this.host.isObserving());
+
     // the return gate and the core console are Interactables (App routes E through them)
     this.promptText = null;
 
@@ -326,7 +337,7 @@ export class UnknownWorld implements World {
         { label: 'S³ 内角和', value: `${r.s.toFixed(3)}° · 盈余 +${(r.s - 180).toFixed(3)}° · 面积 ${r.sArea.toFixed(4)} R²`, mono: true },
         { label: 'H³ 内角和', value: `${r.h.toFixed(3)}° · 亏损 −${(180 - r.h).toFixed(3)}° · 面积 ${r.hArea.toFixed(4)} R²`, mono: true },
         { label: '计算来源', value: 'EuclideanSpace / SphericalSpace / HyperbolicSpace 三个引擎的 triangleAngles() 实时计算' },
-        { label: 'V1 边界', value: '实验性：仅入口与基础对照；曲率连续变化、模型切换等后续实验未实现。' },
+        { label: '核心条件', value: 'S³ 内角和 ≥ 260° 且 H³ 内角和 ≤ 137°（E³ 恒为 180°）；达标后先记录、再启动曲率核心' },
       ],
       target: null,
     };

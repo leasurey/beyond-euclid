@@ -1,0 +1,40 @@
+import { chromium } from 'playwright';
+const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const browser = await chromium.launch({ executablePath: edge, headless: true, args: ['--ignore-gpu-blocklist', '--enable-gpu', '--enable-webgl', '--use-gl=angle', '--use-angle=d3d11'] });
+try {
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+  const logs = [];
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') logs.push(m.type() + ': ' + m.text().slice(0, 120)); });
+  page.on('pageerror', (e) => logs.push('pageerror: ' + e.message));
+  await page.goto('http://127.0.0.1:4173/', { waitUntil: 'load' });
+  await page.waitForFunction(() => !!window.__beyondEuclid, null, { timeout: 30000 });
+  await page.click('#btn-mission');
+  await page.waitForFunction(() => { const s = window.__beyondEuclid.state(); return s.area === 'nexus' && !s.transitioning; }, null, { timeout: 60000 });
+  await page.evaluate(() => window.__beyondEuclid.debugGrant(['foyer', 'sync', 'triangulate', 'bridge', 'calibrate', 'report']));
+  await page.waitForTimeout(600);
+  await page.evaluate(() => void window.__beyondEuclid.gotoArea('paradox'));
+  await page.waitForFunction(() => { const s = window.__beyondEuclid.state(); return s.area === 'paradox' && !s.transitioning; }, null, { timeout: 90000 });
+  await page.evaluate(() => { window.__beyondEuclid.teleport(6, 6.5); window.__beyondEuclid.setLook(0, 0.02); });
+  await page.waitForTimeout(900);
+  const pp = await page.evaluate(() => window.__beyondEuclid.pose());
+  console.log('paradox', JSON.stringify({ clipped: pp.clipped, biased: pp.biased, clipsValid: pp.clipsValid }));
+  for (let i = 0; i < 4; i++) { await page.screenshot({ path: `bohr/qa/par${i}.png` }); await page.waitForTimeout(140); }
+  await page.evaluate(() => void window.__beyondEuclid.gotoArea('expanding'));
+  await page.waitForFunction(() => { const s = window.__beyondEuclid.state(); return s.area === 'expanding' && !s.transitioning; }, null, { timeout: 90000 });
+  await page.waitForTimeout(1200);
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(400);
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(700);
+  await page.keyboard.up('KeyW');
+  await page.waitForTimeout(300);
+  const ep = await page.evaluate(() => window.__beyondEuclid.pose());
+  console.log('expanding', JSON.stringify({ geoUpdates: ep.geoUpdates, recenters: ep.recenters, obsFrames: ep.obsFrames }));
+  await page.screenshot({ path: 'bohr/qa/guide0.png' });
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(500);
+  await page.keyboard.up('KeyW');
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'bohr/qa/guide1.png' });
+  console.log('logs', JSON.stringify(logs.slice(0, 6)));
+} finally { await browser.close(); }

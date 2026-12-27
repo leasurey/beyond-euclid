@@ -35,7 +35,7 @@ test('infinite corridor: walk from the foyer through the survey and file the rep
   await walk(page, 'w', () => window.__beyondEuclid!.state().prompt?.includes('前厅控制台'));
   await press('e');
   await task('sync');
-  await walk(page, 'w', () => window.__beyondEuclid!.state().prompt?.includes('启动研究终端'));
+  await walk(page, 'w', () => window.__beyondEuclid!.state().prompt?.includes('启动中央终端'));
   await press('e');
   await task('triangulate');
   await shot('hub');

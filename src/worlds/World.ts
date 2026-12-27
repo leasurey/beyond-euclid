@@ -9,6 +9,13 @@ export interface WorldHost {
   /** Renderer, for worlds that render a view-only observation window into a render target. */
   readonly renderer: THREE.WebGLRenderer;
   readonly signals: number;
+  /** Campaign progress: how many of the five Fold echoes are restored. */
+  echoCount(): number;
+  echoTotal(): number;
+  /** True once every required step of this area's echo is solved. */
+  echoDone(area: AreaId): boolean;
+  /** True while this area's echo is available and not yet restored. */
+  echoActive(area: AreaId): boolean;
   sideProgress(id: string): number;
   lockReason(area: AreaId): string | null;
   readonly taskId: string | undefined;

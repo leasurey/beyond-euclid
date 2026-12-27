@@ -46,7 +46,7 @@ describe('02 research side quest (sphere stages)', () => {
     run.enter('nexus');
     expect(run.lockReason('return')).toBe('先启动前厅控制台');
     run.submit('nexus', { type: 'foyer' });
-    expect(run.lockReason('return')).toBe('先启动中央研究终端');
+    expect(run.lockReason('return')).toBe('先启动中央终端');
     run.submit('nexus', { type: 'terminal' });
     expect(run.activeFor('return')).toBeUndefined();
     expect(run.lockReason('return')).toBe('完成 01 区的回波校准');

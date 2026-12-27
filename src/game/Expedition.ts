@@ -11,7 +11,7 @@ import { foyer, rangeCheck, relayCheck, surveyStages, type Stage } from './Surve
 
 const stages: Stage[] = [
   {
-    id: 'sync', area: 'nexus', title: '唤醒终端', goal: '走到中央光环下，启动研究终端',
+    id: 'sync', area: 'nexus', title: '唤醒终端', goal: '走到中央光环下，启动中央终端',
     hints: {
       1: '抬头找大厅中央最亮的一对圆环。',
       2: '向圆环正下方的圆台靠近，直到出现交互提示。',
@@ -179,7 +179,7 @@ const beyondStages: Stage[] = [
   {
     id: 'beyond-tetra', area: 'beyond', title: '截面 · 四面体', goal: '转动四维对象并移动截面，切出一个四面体（4 顶点 / 4 面）',
     hints: {
-      1: '先按 R 停下自动旋转，再按 C 释放鼠标，就能拖动四维实验台上的滑块。',
+      1: '先按 R 停下自动旋转，再按 C 释放鼠标，就能拖动四维操控台上的滑块。',
       2: '把截面推离中心（c 接近 1.4），让超平面只削到超立方体的一个顶角。',
       3: '把转角设为 θxw 132°、θyw 36°、θzw 30°，c 设为 1.40；读数出现「四面体」后走到右侧截面前按 E 记录。',
     },
@@ -248,6 +248,24 @@ const unboundStages: Stage[] = [
 /** 01 post-report research: the H³ landmark tasks (geodesic beam, remote observation window). */
 const expandingStages: Stage[] = [
   {
+    id: 'equidistant', area: 'expanding', title: '测地回声', goal: '在 01 区找到碑·壹与碑·贰之间回声平衡的测地中点，按 E 锚定',
+    hints: {
+      1: '看准星下方的回声仪：左右两条光带对应到碑·壹、碑·贰的距离，中央菱形表示你离它们的测地中点有多近。',
+      2: '先沿两碑之间移动，让左右光带等高；再顺着中线走，直到中央菱形亮起。两碑之间的真空会发出微光，越靠近中点越清晰。',
+      3: '先消掉左右强弱差，再走到两碑中间。当回声仪显示「回声重合」时按 E。双曲空间会压缩远处，两碑在画面里的正中点并不是真实中点。',
+    },
+    check: (event) => {
+      if (event.type !== 'equidistant') return { solved: false, feedback: '走到两碑之间回声重合的位置，再按 E 锚定。' };
+      const { d1, d2, mid } = event;
+      if (typeof d1 !== 'number' || typeof d2 !== 'number' || typeof mid !== 'number') {
+        return { solved: false, feedback: '回声读数无效。' };
+      }
+      return Math.abs(d1 - d2) <= 0.08 && mid <= 0.4
+        ? true
+        : { solved: false, feedback: `回声尚未重合：两侧差 ${Math.abs(d1 - d2).toFixed(2)}，离中点 ${mid.toFixed(2)}。先让两条光带等高，再沿中线靠近。` };
+    },
+  },
+  {
     id: 'beam', area: 'expanding', title: '测地线束', goal: '在出生点旁记录测地线束在 r = 3 处的实测间距',
     hints: {
       1: '出生点地面上的两条彩色光线从同一点出发、张角 20°，越走越远；它们旁边立着带横档的实验柱。',
@@ -288,7 +306,7 @@ const benchFeedback = (event: PuzzleEvent): string =>
 
 const coreStages: Stage[] = [
   {
-    id: 'core-bench', area: 'unknown', title: '核心 · 曲率校准', goal: `在曲率实验台把 L 调大，使 S³ 内角和 ≥ ${CORE_SUM_S_MIN}° 且 H³ 内角和 ≤ ${CORE_SUM_H_MAX}° 后记录`,
+    id: 'core-bench', area: 'unknown', title: '核心 · 曲率校准', goal: `在曲率校准台把 L 调大，使 S³ 内角和 ≥ ${CORE_SUM_S_MIN}° 且 H³ 内角和 ≤ ${CORE_SUM_H_MAX}° 后记录`,
     hints: {
       1: '走到中央圆台旁操作 L 滑块：L 越大，球面三角形的盈余越多，双曲三角形的亏损越多。',
       2: '按 C 释放鼠标，把 L 从 1.20 往右拖到 1.50 或更大。',
@@ -296,18 +314,18 @@ const coreStages: Stage[] = [
     },
     check: (event) => event.type === 'core-bench'
       ? (benchMeets(event) ? true : { solved: false, feedback: benchFeedback(event) })
-      : { solved: false, feedback: '在曲率实验台记录当前的曲率三角形。' },
+      : { solved: false, feedback: '在曲率校准台记录当前的曲率三角形。' },
   },
   {
-    id: 'core-ignite', area: 'unknown', title: '几何核心 · 启动', goal: '在读数仍然达标的情况下，于中央圆台启动几何核心',
+    id: 'core-ignite', area: 'unknown', title: '曲率核心 · 启动', goal: '在读数仍然达标的情况下，于中央圆台启动曲率核心',
     hints: {
-      1: '不用改动滑块：只要读数仍满足 S³ ≥ 260° 与 H³ ≤ 137°，核心就能启动。',
+      1: '不用改动滑块：只要读数仍满足 S³ ≥ 260° 与 H³ ≤ 137°，曲率核心就能启动。',
       2: '回到中央圆台旁（L 滑块所在的台子），按 E 交互。',
-      3: '保持 L ≥ 1.50，在圆台旁按 E 启动几何核心，结束本次研究。',
+      3: '保持 L ≥ 1.50，在圆台旁按 E 启动曲率核心，结束本次旅程。',
     },
     check: (event) => event.type === 'core-ignite'
       ? (benchMeets(event) ? true : { solved: false, feedback: benchFeedback(event) })
-      : { solved: false, feedback: '在中央圆台启动几何核心。' },
+      : { solved: false, feedback: '在中央圆台启动曲率核心。' },
   },
 ];
 
@@ -319,6 +337,32 @@ const sideQuests: { area: AreaId; stages: Stage[] }[] = [
   { area: 'beyond', stages: beyondStages },
   { area: 'unbound', stages: unboundStages },
   { area: 'unknown', stages: coreStages },
+];
+
+export interface EchoDef {
+  area: AreaId;
+  title: string;
+  blurb: string;
+  /** Puzzle ids that must be solved for this echo to stabilise. */
+  required: readonly string[];
+}
+
+export interface EchoStatus extends EchoDef {
+  done: boolean;
+  active: boolean;
+  step: number;
+  steps: number;
+  /** The stage the player currently works on in this area, if any. */
+  stageId?: string;
+}
+
+/** The five echoes that hold the Fold together. 06 is the core, not an echo. */
+export const ECHO_DEFS: readonly EchoDef[] = [
+  { area: 'expanding', title: '测地回声', blurb: '双曲中点', required: ['equidistant'] },
+  { area: 'return', title: '归返回响', blurb: '闭合大圆', required: sphereStages.map((stage) => stage.id) },
+  { area: 'paradox', title: '悖论回响', blurb: '门洞回路', required: paradoxStages.map((stage) => stage.id) },
+  { area: 'beyond', title: '维度回响', blurb: '四维截面', required: beyondStages.map((stage) => stage.id) },
+  { area: 'unbound', title: '失序回响', blurb: '扭转和乐', required: unboundStages.map((stage) => stage.id) },
 ];
 
 export class Expedition {
@@ -355,35 +399,76 @@ export class Expedition {
     return sideQuests.find((group) => group.area === area)?.stages.find((stage) => !this.puzzles.solved(stage.id));
   }
 
+  /** The five echoes of the Fold and how far the player has restored each one. */
+  echoes(): EchoStatus[] {
+    return ECHO_DEFS.map((def) => {
+      const doneCount = def.required.filter((id) => this.puzzles.solved(id)).length;
+      const done = doneCount === def.required.length;
+      const reportFiled = this.puzzles.solved('report');
+      return {
+        ...def,
+        done,
+        // 06 is the core; echoes live in 01–05 after the first report is filed.
+        active: this.state.campaign && reportFiled && !done,
+        step: doneCount,
+        steps: def.required.length,
+        stageId: done ? undefined : this.activeFor(def.area)?.id,
+      };
+    });
+  }
+
+  echoStatus(area: AreaId): EchoStatus | null {
+    return this.echoes().find((echo) => echo.area === area) ?? null;
+  }
+
+  echoCount(): number {
+    return this.echoes().filter((echo) => echo.done).length;
+  }
+
+  echoTotal(): number {
+    return ECHO_DEFS.length;
+  }
+
+  /** Next echo the player can work on, in area order. */
+  nextEcho(): EchoStatus | null {
+    return this.echoes().find((echo) => !echo.done && this.lockReason(echo.area) === null)
+      ?? this.echoes().find((echo) => !echo.done)
+      ?? null;
+  }
+
   lockReason(area: AreaId): string | null {
     if (!this.state.campaign || area === 'nexus') return null;
     if (!this.puzzles.solved('foyer')) return '先启动前厅控制台';
-    if (!this.puzzles.solved('sync')) return '先启动中央研究终端';
+    if (!this.puzzles.solved('sync')) return '先启动中央终端';
     if (area === 'expanding') return null;
     if (!this.puzzles.solved('calibrate')) return '完成 01 区的回波校准';
     if (area !== 'return' && !this.puzzles.solved('report')) return '回到终端提交报告';
     if (area === 'unknown') {
-      // the geometric core opens only once the 02–05 research tasks are archived
+      // The core opens only after all five echoes (01 geodesic midpoint + 02–05 chains) are restored.
       const remaining = this.pendingResearch();
-      if (remaining > 0) return `先在 02–05 区完成研究任务（还剩 ${remaining} 步）`;
+      if (remaining > 0) return `折界尚未闭合：先在 01–05 区找回五枚回声（还剩 ${remaining} 步）`;
     }
     return null;
   }
 
-  /** Unsolved research steps in areas 02–05 (01 landmark tasks and the core's own tasks are not counted). */
+  /** Unsolved echo steps across 01–05 (used by the 06 core gate). */
   private pendingResearch(): number {
     let remaining = 0;
-    for (const group of sideQuests) {
-      if (group.area === 'unknown' || group.area === 'expanding') continue;
-      for (const stage of group.stages) if (!this.puzzles.solved(stage.id)) remaining++;
+    for (const def of ECHO_DEFS) {
+      for (const id of def.required) if (!this.puzzles.solved(id)) remaining++;
     }
     return remaining;
   }
 
-  /** True when every stage of the current route (main line and all research tasks) is solved. */
+  /** True when every required stage of the current route is solved (optional 01 exhibits excluded). */
   get complete(): boolean {
-    const all = this.state.campaign ? [...campaignStages, ...sideQuests.flatMap((group) => group.stages)] : stages;
-    return all.every((stage) => this.puzzles.solved(stage.id));
+    if (!this.state.campaign) return stages.every((stage) => this.puzzles.solved(stage.id));
+    const required = [
+      ...campaignStages.map((stage) => stage.id),
+      ...ECHO_DEFS.flatMap((echo) => [...echo.required]),
+      ...coreStages.map((stage) => stage.id),
+    ];
+    return required.every((id) => this.puzzles.solved(id));
   }
 
   enter(area: AreaId): void {
@@ -400,11 +485,33 @@ export class Expedition {
   objective(area: AreaId): string {
     const stage = this.activeFor(area);
     const main = this.active;
-    if (!main && stage) return stage.goal;
-    if (!main) return '双曲测距报告已归档 · 各区研究任务可在研究终端查看';
-    if (main.area === area) return main.goal;
-    if (area === 'nexus') return this.state.campaign ? '沿金色箭头绕过圆台，进入 01 号门' : '绕过圆台，进入琥珀色的 01 号门';
-    return main.area === 'nexus' ? `返回枢纽 · ${main.title}` : '返回枢纽，进入 01 号门继续测距';
+    if (main) {
+      if (main.area === area) return main.goal;
+      if (area === 'nexus') {
+        if (main.id === 'report') return '返回大厅中央光环，提交双曲测距报告';
+        if (main.area === 'nexus') return main.goal;
+        return this.state.campaign ? `沿金色箭头绕过圆台，进入 01 号门 · ${main.title}` : '绕过圆台，进入琥珀色的 01 号门';
+      }
+      if (main.area === 'nexus') {
+        return main.id === 'report' ? '回到 01 的环门，返回枢纽提交测距报告' : `返回枢纽 · ${main.title}`;
+      }
+      return '返回枢纽，进入 01 号门继续测距';
+    }
+    if (this.state.campaign) {
+      if (stage && stage.area === area) return stage.goal;
+      if (this.puzzles.solved('core-ignite')) return '折界已重新开启 · 可继续探索未读空间';
+      const echo = this.echoStatus(area);
+      if (echo?.done) {
+        return `回声已稳定 · ${echo.title}已归位，前往下一处空间`;
+      }
+      if (area === 'unknown') {
+        return this.lockReason('unknown') ? '五枚回声尚未归位 · 返回枢纽查看下一站' : '校准三重曲率，让曲率核心重新运转';
+      }
+      const next = this.nextEcho();
+      if (next) return `回声 ${this.echoCount()} / ${this.echoTotal()} · 下一站：${AREAS[next.area].index} ${AREAS[next.area].cn}`;
+      return '五枚回声已齐 · 返回枢纽，进入 06 曲率核心';
+    }
+    return '双曲测距报告已归档 · 可继续自由探索所有区域';
   }
 
   submit(area: AreaId, event: PuzzleEvent): PuzzleResult | null {
@@ -443,6 +550,9 @@ export class Expedition {
     } else if (stage.id === 'window') {
       this.logs.add({ id: 'experiment:window', category: 'experiment', title: '01 · 远端观测窗口', area: 'expanding',
         text: '观察窗口只负责显示：它用 H³ 等距变换把视点搬到 4.6 远的另一处，窗口里的画面连同窗口自身由同一套引擎实时渲染，所以窗口内部还会再出现窗口。' }, false);
+    } else if (stage.id === 'equidistant') {
+      this.logs.add({ id: 'experiment:equidistant', category: 'experiment', title: '01 · 等距点', area: 'expanding',
+        text: '到两碑测地距离相等的点集就是两碑测地连线的垂直平分“线”；站到连线上再沿连线走到中点，两距离同时等于连线长度的一半。双曲视图会压缩远处，所以图表上的中点不是真实中点。' }, false);
     } else if (stage.id === 'sphere-route') {
       this.discoveries.discover('return-sequence', { area: 'return', title: '四站大圆记录',
         text: '四个路标沿同一条大圆依次位于 π/2、π、3π/2 和 2π。球面上的回路在出发点闭合。' }, false);
@@ -483,11 +593,11 @@ export class Expedition {
       this.logs.add({ id: 'experiment:unbound', category: 'experiment', title: '05 · 拓扑和乐报告', area: 'unbound',
         text: '四圈之后 4 × 90° = 360°，携带向量回到初始方向；和乐以 4 为阶，来自走廊两端的扭转粘合而不是曲率。' }, false);
     } else if (stage.id === 'core-bench') {
-      this.logs.add({ id: 'puzzle:core-bench', category: 'puzzle', title: '几何核心 · 曲率校准', area: 'unknown',
+      this.logs.add({ id: 'puzzle:core-bench', category: 'puzzle', title: '曲率核心 · 三重校准', area: 'unknown',
         text: '同一 L 下：E³ 内角和恒为 180°；S³ 超过 260°；H³ 低于 137°。内角和 − π 等于面积乘以曲率（Gauss–Bonnet）。' }, false);
     } else if (stage.id === 'core-ignite') {
-      this.logs.add({ id: 'experiment:core', category: 'experiment', title: '几何核心 · 研究总结', area: 'unknown',
-        text: '双曲测距（H³ 亏损）、球面归返（S³ 盈余与对跖点）、拓扑闭环（平坦房间的环路）、四维截面（w′ = c 的形状族）与扭转和乐（4 阶）在同一实验台对照。曲率决定三角形内角和，粘合决定环路与和乐；研究任务全部完成。' }, false);
+      this.logs.add({ id: 'experiment:core', category: 'experiment', title: '曲率核心 · 折界闭合', area: 'unknown',
+        text: '双曲测距（H³ 亏损）、球面归返（S³ 盈余与对跖点）、拓扑闭环（平坦房间的环路）、四维截面（w′ = c 的形状族）与扭转和乐（4 阶）在同一核心对照。曲率决定三角形内角和，粘合决定环路与和乐；五枚回声全部归位。' }, false);
     }
     this.updateTask();
   }

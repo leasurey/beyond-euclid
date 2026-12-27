@@ -21,10 +21,10 @@ test('research menu: walk, request hints, activate the terminal, save and resume
   await page.keyboard.press('Escape');
   await page.click('#btn-start');
   await waitArea(page, 'nexus');
-  await expect(page.locator('#objective')).toContainText('启动研究终端');
+  await expect(page.locator('#objective')).toContainText('启动中央终端');
   await page.keyboard.down('w');
   try {
-    await page.waitForFunction(() => window.__beyondEuclid!.state().prompt?.includes('启动研究终端'), null, { timeout: 25000 });
+    await page.waitForFunction(() => window.__beyondEuclid!.state().prompt?.includes('启动中央终端'), null, { timeout: 25000 });
   } finally {
     await page.keyboard.up('w');
   }

@@ -22,8 +22,22 @@ export interface AreaInfo {
   backdrop: string;
   /** Mathematical model note for the observation panel / info card. */
   model: string;
+  /** Short atmospheric line shown on the chapter card when the player enters. */
+  epigraph: string;
   /** Is this area a genuinely curved-space simulation? */
   curved: boolean;
+}
+
+/** Non-numerical, in-world feedback for the 01 geodesic-midpoint ("echo") puzzle. */
+export interface ResonanceCue {
+  /** 'left' | 'right' = one beacon dominates; 'balanced' = equal but off the geodesic; 'near' = close but uneven; 'ready' = anchored. */
+  state: 'left' | 'right' | 'balanced' | 'near' | 'ready';
+  /** 0..1 normalised distances, for the two echo bars. */
+  left: number;
+  right: number;
+  /** 0..1 closeness to the geodesic midpoint. */
+  midpoint: number;
+  text: string;
 }
 
 export interface ObservationField {
@@ -69,6 +83,8 @@ export interface FrameOutput {
   observation: ObservationData;
   prompt: string | null;
   survey?: SurveyDisplay;
+  /** Optional non-numerical puzzle cue (currently the 01 geodesic echo). */
+  resonance?: ResonanceCue | null;
 }
 
 export interface FrameStats {

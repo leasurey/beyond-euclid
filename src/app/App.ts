@@ -185,6 +185,22 @@ export class App implements WorldHost {
     return this.game.signals;
   }
 
+  echoCount(): number {
+    return this.expedition.echoCount();
+  }
+
+  echoTotal(): number {
+    return this.expedition.echoTotal();
+  }
+
+  echoDone(area: AreaId): boolean {
+    return this.expedition.echoStatus(area)?.done ?? false;
+  }
+
+  echoActive(area: AreaId): boolean {
+    return this.expedition.echoStatus(area)?.active ?? false;
+  }
+
   sideProgress(id: string): number {
     return this.game.sideProgress(id);
   }
@@ -196,14 +212,25 @@ export class App implements WorldHost {
   submit(event: PuzzleEvent): void {
     if (!this.worldId) return;
     const title = (this.expedition.activeFor(this.worldId) ?? this.expedition.active)?.title;
+    const echoesBefore = this.expedition.echoCount();
+    const areaEchoBefore = this.expedition.echoStatus(this.worldId);
     const result = this.expedition.submit(this.worldId, event);
     if (result?.solved) {
       this.refreshTask();
       const complete = this.expedition.complete;
       const feedback = result.id === 'calibrate' ? '回波锁定 · 02 归返之境已开放' : `完成 · ${title}`;
-      const tail = complete && !this.taskId ? ' · 研究任务已全部归档' : '';
+      const tail = complete && !this.taskId ? ' · 旅途已归档' : '';
       this.ui.toast(feedback + tail, 'discovery');
       this.audio.chime();
+      // Restoring an echo is the chapter-level beat of the campaign.
+      const echoesAfter = this.expedition.echoCount();
+      const areaEchoAfter = this.expedition.echoStatus(this.worldId);
+      if (echoesAfter > echoesBefore && areaEchoBefore && areaEchoAfter?.done) {
+        this.ui.toast(`回声已稳定 · ${areaEchoAfter.title}（${echoesAfter} / ${this.expedition.echoTotal()}）`, 'discovery', 4400);
+        if (echoesAfter === this.expedition.echoTotal()) {
+          this.ui.toast('折界闭合 · 06 曲率核心已开启', 'discovery', 5200);
+        }
+      }
       if (result.id === 'core-ignite') this.openEnding();
     } else if (result?.feedback) {
       this.ui.toast(result.feedback);
@@ -213,11 +240,12 @@ export class App implements WorldHost {
 
   private refreshTask(): void {
     if (!this.worldId) return;
-    // Side quests (02 research stages) are active only after the main line; show their goal and hints too.
+    // Side quests are active only after the main line; show their goal and hints too.
     const stage = this.expedition.activeFor(this.worldId) ?? this.expedition.active;
     const used = stage ? this.expedition.hints.usedLevel(stage.id) ?? 0 : 0;
     this.ui.setObjective(this.expedition.objective(this.worldId));
-    this.ui.setTask(stage?.goal ?? '双曲测距报告已归档，可继续探索所有区域。', stage ? Object.values(stage.hints).slice(0, used) : [], !!stage);
+    this.ui.setEchoes(this.expedition.echoes(), this.campaign);
+    this.ui.setTask(stage?.goal ?? '折界已重新开启 · 继续探索未读空间。', stage ? Object.values(stage.hints).slice(0, used) : [], !!stage);
   }
 
   gotoArea(area: AreaId): Promise<void> {
@@ -364,6 +392,7 @@ export class App implements WorldHost {
     this.saveProgress('area-change');
     this.transitioning = true;
     this.ui.setPrompt(null);
+    this.ui.setResonance(null);
     this.ui.setSurvey();
     this.ui.hideError();
     this.input.exitLock();
@@ -413,6 +442,7 @@ export class App implements WorldHost {
     world.onEnter();
     this.ui.endLoading();
     this.ui.setFade(info.backdrop, false);
+    if (!restored) this.ui.showChapter(info);
     if (this.observing) this.ui.setObservationOpen(true);
     await wait(instant ? 60 : 320);
     this.input.clearEdges();
@@ -438,6 +468,8 @@ export class App implements WorldHost {
     this.pauseOpenedAt = performance.now();
     this.ui.openPause();
     this.ui.setPrompt(null);
+    this.ui.setResonance(null);
+    this.ui.setSurvey();
     this.input.setEnabled(false);
     this.input.exitLock();
     this.input.setTouchMove(0, 0);
@@ -459,6 +491,7 @@ export class App implements WorldHost {
     this.input.setTouchMove(0, 0);
     this.input.clearEdges();
     this.ui.setPrompt(null);
+    this.ui.setResonance(null);
     this.log.flush();
     this.ui.openLog(this.log, this.expedition.logs.list(), this.started);
     this.input.exitLock();
@@ -478,16 +511,17 @@ export class App implements WorldHost {
     const progress = this.game.current.progress;
     const summary = this.log.summary();
     this.ui.setPrompt(null);
+    this.ui.setResonance(null);
     this.input.setEnabled(false);
     this.input.setTouchMove(0, 0);
     this.input.clearEdges();
     this.input.exitLock();
     this.log.flush();
     this.ui.showEnding([
-      { value: `${progress.solvedPuzzles.length}`, label: '已归档研究任务' },
+      { value: `${progress.solvedPuzzles.length}`, label: '已完成的空间试炼' },
       { value: `${summary.visited} / ${summary.totalAreas}`, label: '已到访空间' },
       { value: `${progress.discoveries.length}`, label: '已发现结构' },
-      { value: `${Object.keys(progress.hintsUsed).length}`, label: '使用提示的任务' },
+      { value: `${Object.keys(progress.hintsUsed).length}`, label: '借助过提示的试炼' },
     ]);
   }
 
@@ -598,6 +632,7 @@ export class App implements WorldHost {
     this.lastObservation = out;
     this.ui.setSurvey(out.survey);
     this.ui.setPrompt(out.prompt);
+    this.ui.setResonance(this.ui.isPauseOpen ? null : out.resonance ?? null);
     this.ui.setReticleHot(Boolean(out.prompt));
     this.log.tick(dt);
     this.activeSeconds += dt;
@@ -626,6 +661,8 @@ export class App implements WorldHost {
         started: this.started,
         task: this.taskId ?? 'complete',
         campaign: this.campaign,
+        echoes: this.expedition.echoCount(),
+        echoesTotal: this.expedition.echoTotal(),
         signals: this.signals,
         observing: this.observing,
         paused: this.ui.isPauseOpen,
@@ -657,6 +694,7 @@ export class App implements WorldHost {
       rendererInfo: () => ({ ...this.stats }),
       /** Test-only: settle stages through the normal settlement path (campaign fixtures). */
       debugGrant: (ids: string[]) => this.expedition.debugSolve(ids),
+      echoList: () => this.expedition.echoes(),
     };
   }
 }

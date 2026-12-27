@@ -53,6 +53,47 @@ test.describe('mobile (touch) — ?touch=1 forces the touch UI', () => {
     expect(Math.abs(p2.yaw - p1.yaw)).toBeGreaterThan(0.02);
   });
 
+  test('campaign echo strip and resonance instrument fit on a touch screen without overflowing', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = watchErrors(page);
+    await page.goto('/?touch=1', { waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.__beyondEuclid, null, { timeout: 30_000 });
+    await page.click('#btn-mission');
+    await waitArea(page, 'nexus');
+    await page.evaluate(() =>
+      (window.__beyondEuclid as unknown as { debugGrant: (ids: string[]) => void }).debugGrant([
+        'foyer', 'sync', 'triangulate', 'bridge', 'calibrate', 'report',
+      ]),
+    );
+    await page.waitForTimeout(1700);
+    await goto(page, 'expanding');
+    expect((await st(page)).task).toBe('equidistant');
+    await expect(page.locator('#echo-row')).toBeVisible();
+    await expect(page.locator('#echo-row .echo-pip')).toHaveCount(5);
+    await expect(page.locator('#resonance')).toHaveClass(/visible/);
+    await expect(page.locator('#btn-interact')).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const r = (id: string) => {
+        const b = document.getElementById(id)!.getBoundingClientRect();
+        return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height };
+      };
+      return { res: r('resonance'), joy: r('joy'), act: r('btn-interact'), obj: r('objective'), row: r('echo-row'), iw: window.innerWidth, ih: window.innerHeight };
+    });
+    for (const key of ['res', 'joy', 'act'] as const) {
+      expect(layout[key].l).toBeGreaterThanOrEqual(-1);
+      expect(layout[key].t).toBeGreaterThanOrEqual(-1);
+      expect(layout[key].r).toBeLessThanOrEqual(layout.iw + 1);
+      expect(layout[key].b).toBeLessThanOrEqual(layout.ih + 1);
+      expect(layout[key].w).toBeGreaterThan(0);
+    }
+    const overlap = (a: typeof layout.res, b: typeof layout.res) =>
+      a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+    expect(overlap(layout.res, layout.joy)).toBe(false);
+    expect(overlap(layout.res, layout.act)).toBe(false);
+    await page.screenshot({ path: `${SHOTS}/m_resonance.png` });
+    expect(errors).toEqual([]);
+  });
+
   test('interact button enters/exits through the gate prompt; observation button opens the live panel', async ({ page }) => {
     const errors = watchErrors(page);
     await boot(page, '?touch=1');

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { cross3, norm3, sub3, type Vec3 } from '../geometry/linalg';
+import { cross3, sub3, type Vec3 } from '../geometry/linalg';
 
 /**
  * A tube mesh with FIXED topology whose vertex positions can be rewritten every frame:
@@ -67,6 +67,9 @@ export class TubeBuffer {
     let carry: Vec3 = [0, 0, 0];
     let prevValid = -1;
     let nextCursor = 0;
+    // frame state carried across degenerate rings (coincident neighbours give no tangent)
+    let tPrev: Vec3 = [0, 0, 1];
+    let n1Prev: Vec3 = [1, 0, 0];
     for (let i = 0; i < n; i++) {
       const base = i * this.sides * 3;
       if (!ok[i]) {
@@ -86,12 +89,31 @@ export class TubeBuffer {
       const pPrev = prevValid >= 0 ? (points[prevValid] as Vec3) : p;
       const pNext = nextCursor < n ? (points[nextCursor] as Vec3) : p;
       prevValid = i;
-      let t = norm3(sub3(pNext, pPrev));
-      if (!Number.isFinite(t[0]) || !Number.isFinite(t[1]) || !Number.isFinite(t[2])) t = [0, 0, 1];
-      const ref: Vec3 = Math.abs(t[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-      const n1 = norm3(cross3(t, ref));
+      const dv = sub3(pNext, pPrev);
+      const dl = Math.hypot(dv[0], dv[1], dv[2]);
+      let t: Vec3;
+      let n1: Vec3;
+      if (Number.isFinite(dl) && dl > 1e-9) {
+        t = [dv[0] / dl, dv[1] / dl, dv[2] / dl];
+        const ref: Vec3 = Math.abs(t[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        const c1 = cross3(t, ref);
+        const l1 = Math.hypot(c1[0], c1[1], c1[2]);
+        if (l1 > 1e-9) {
+          n1 = [c1[0] / l1, c1[1] / l1, c1[2] / l1];
+        } else {
+          n1 = n1Prev;
+        }
+      } else {
+        // coincident neighbours (e.g. the saturated far end of a geodesic in the Poincaré chart):
+        // keep the previous frame instead of producing a zero/NaN normal
+        t = tPrev;
+        n1 = n1Prev;
+      }
       const n2 = cross3(t, n1);
-      const r = radiusAt(i, p);
+      tPrev = t;
+      n1Prev = n1;
+      let r = radiusAt(i, p);
+      if (!Number.isFinite(r) || r < 0) r = 0;
       for (let k = 0; k < this.sides; k++) {
         const ang = (2 * Math.PI * k) / this.sides;
         const cx = Math.cos(ang) * r;

@@ -74,6 +74,7 @@ export class FourDWorld implements World {
   /** Shape name without the parenthetical counts, and the counts it was built from. */
   private sliceBase = '平行六面体';
   private sliceCounts = { vertices: 0, edges: 0, faces: 0 };
+  private panelVisible = false;
 
   readonly interactables: Interactable[] = [
     {
@@ -242,7 +243,7 @@ export class FourDWorld implements World {
     scene.add(pLightR);
 
     this.bindPanel();
-    progress(0.95, '准备四维实验台…');
+    progress(0.95, '点亮四维操控台…');
     this.updateGeometry();
     progress(1, '完成');
   }
@@ -252,8 +253,8 @@ export class FourDWorld implements World {
   private bindPanel(): void {
     const panel = this.host.panel;
     panel.innerHTML = `
-      <h4>四维实验台 · THE BEYOND</h4>
-      <div class="sub">左：三维投影（4D 旋转后投影到 3D）· 右：三维截面（超平面 w′ = c 切割）。<br/>按 <b>C</b> 释放/锁定鼠标以拖动滑块；锁定状态可用 <b>Z / X</b> 移动截面、<b>F</b> 切换投影、<b>R</b> 自动旋转。</div>
+      <h4>四维操控台 · THE BEYOND</h4>
+      <div class="sub">左：三维投影（4D 旋转后投影到 3D）· 右：三维截面（超平面 w′ = c 切割）。<br/>靠近任一座展台时操控台会亮起。按 <b>C</b> 释放/锁定鼠标拖动滑块；锁定状态可用 <b>Z / X</b> 移动截面、<b>F</b> 切换投影、<b>R</b> 停转自动旋转。</div>
       <div class="ctl"><label>θ xw</label><input id="fd-ax" type="range" min="0" max="360" step="1" value="34" /><output id="fd-ax-o">34°</output></div>
       <div class="ctl"><label>θ yw</label><input id="fd-ay" type="range" min="0" max="360" step="1" value="20" /><output id="fd-ay-o">20°</output></div>
       <div class="ctl"><label>θ zw</label><input id="fd-az" type="range" min="0" max="360" step="1" value="9" /><output id="fd-az-o">9°</output></div>
@@ -322,8 +323,16 @@ export class FourDWorld implements World {
   }
 
   onEnter(): void {
-    this.host.setPanelOpen(true);
+    this.panelVisible = false;
+    this.host.setPanelOpen(false);
     this.host.discover('beyond-enter', '04 · 维度之外：已进入四维展厅（对象 ℝ⁴、三维投影、三维截面三者分开标注）');
+  }
+
+  /** The console lights up only beside an exhibit; arrival stays uncluttered. */
+  private setPanelVisible(open: boolean): void {
+    if (open === this.panelVisible) return;
+    this.panelVisible = open;
+    this.host.setPanelOpen(open);
   }
 
   /* ---------------------------------------------------------------- geometry update */
@@ -505,6 +514,10 @@ export class FourDWorld implements World {
     const bob = Math.sin(this.bobPhase) * 0.025 * Math.min(1, sp / 3);
     this.camera.position.set(this.pos.x, EYE + bob, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
+
+    // Exhibit console appears when the player reaches either plinth (and yields to the observation panel).
+    const nearExhibit = Math.hypot(this.pos.x - (this.pos.x < 0 ? LEFT_X : RIGHT_X), this.pos.z - EXHIBIT_Z) < 5.6;
+    this.setPanelVisible(nearExhibit && !this.host.isObserving());
 
     // the return gate and the section recorder are Interactables (App routes E through them)
     this.promptText = null;

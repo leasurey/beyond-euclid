@@ -104,11 +104,22 @@ export function describeRigidMotion(m: Mat4, eps = 1e-4): RigidMotionDescription
 }
 
 /** Human-readable one-line description used by the observation panel and tests. */
-export function describeRigidMotionText(d: RigidMotionDescription): string {
-  const f = (v: number): string => (Math.abs(v) < 5e-4 ? '0' : v.toFixed(2));
+export function describeRigidMotionText(d: RigidMotionDescription): string {  const f = (v: number): string => (Math.abs(v) < 5e-4 ? '0' : v.toFixed(2));
   const shift = `(${f(d.shift[0])}, ${f(d.shift[1])}, ${f(d.shift[2])}) m`;
   if (d.identity) return '恒等映射（平凡和乐）';
   if (!d.axis) return `纯平移 ${shift}（和乐为平移，无转动）`;
   const axis = `(${f(d.axis[0])}, ${f(d.axis[1])}, ${f(d.axis[2])})`;
   return `旋转 ${d.angleDeg.toFixed(1)}° · 轴 ${axis} · 平移 ${shift}（非平凡和乐）`;
+}
+
+/**
+ * Oriented angle (degrees in [0, 360)) from e1 to `a` in the plane spanned by (e1, e2),
+ * where e2 is the image of e1 under a +90° rotation of that plane. Unlike acos(a·e1) it
+ * distinguishes 90° from 270°, which matters for holonomy (laps 1 and 3).
+ */
+export function orientedAngleDeg(a: Vec3, e1: Vec3, e2: Vec3): number {
+  const x = a[0] * e1[0] + a[1] * e1[1] + a[2] * e1[2];
+  const y = a[0] * e2[0] + a[1] * e2[1] + a[2] * e2[2];
+  const deg = (Math.atan2(y, x) * 180) / Math.PI;
+  return ((deg % 360) + 360) % 360;
 }

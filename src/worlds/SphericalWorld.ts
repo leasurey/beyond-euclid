@@ -235,7 +235,7 @@ export class SphericalWorld implements World {
       const dB = S.distance(geo.end, this.spawn);
       mb.tube(
         pts,
-        (k) => chartRadius(pts[k], 0.03),
+        (k) => chartRadius(pts[k], 0.021),
         sides,
         mixRgb(near, far, dA / Math.PI),
         mixRgb(near, far, dB / Math.PI),
@@ -262,7 +262,7 @@ export class SphericalWorld implements World {
       const r = len3(u);
       if (!Number.isFinite(r) || r > 6) continue;
       const d = S.distance(v, this.spawn);
-      mbNodes.octa(u, Math.max(chartRadius(u, 0.062), 0.0008), mixRgb([0.92, 0.96, 1.0], [0.4, 0.5, 0.85], d / Math.PI));
+      mbNodes.octa(u, Math.max(chartRadius(u, 0.046), 0.0007), mixRgb([0.92, 0.96, 1.0], [0.4, 0.5, 0.85], d / Math.PI));
     }
     scene.add(new THREE.Mesh(mbNodes.build(), createSpaceBasicMaterial(this.uniforms, { vertexColors: true, toneMapped: true })));
 

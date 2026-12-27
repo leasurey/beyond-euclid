@@ -18,8 +18,9 @@ function storage(): Storage {
   };
 }
 
-/** 02–05 research steps that must be archived before the geometric core opens. */
-const RESEARCH_2_5 = [
+/** Echo steps in 01–05 (14 total) that must be restored before the curvature core opens. */
+const RESEARCH_ECHOES = [
+  'equidistant',
   'sphere-route', 'sphere-loop', 'sphere-choice',
   'paradox-pair', 'paradox-triple', 'paradox-tour', 'paradox-sight',
   'beyond-tetra', 'beyond-trunc', 'beyond-hex',
@@ -82,15 +83,17 @@ describe('05 research side quest (twisted-corridor holonomy)', () => {
   });
 });
 
-describe('06 geometric core (final research)', () => {
-  it('stays locked until all 02–05 research steps are archived', () => {
+describe('06 curvature core (final echo gate)', () => {
+  it('stays locked until all five echoes (14 steps across 01–05) are restored', () => {
     const run = afterReport();
-    expect(run.lockReason('unknown')).toBe('先在 02–05 区完成研究任务（还剩 13 步）');
+    expect(run.lockReason('unknown')).toBe('折界尚未闭合：先在 01–05 区找回五枚回声（还剩 14 步）');
     expect(run.activeFor('unknown')).toBeUndefined();
-    run.debugSolve(RESEARCH_2_5.slice(0, 12));
-    expect(run.lockReason('unknown')).toBe('先在 02–05 区完成研究任务（还剩 1 步）');
+    run.debugSolve(RESEARCH_ECHOES.slice(0, 13));
+    expect(run.lockReason('unknown')).toBe('折界尚未闭合：先在 01–05 区找回五枚回声（还剩 1 步）');
     expect(run.activeFor('unknown')).toBeUndefined();
-    run.debugSolve(RESEARCH_2_5);
+    expect(run.echoCount()).toBe(4);
+    run.debugSolve(RESEARCH_ECHOES);
+    expect(run.echoCount()).toBe(5);
     expect(run.lockReason('unknown')).toBeNull();
     expect(run.activeFor('unknown')?.id).toBe('core-bench');
   });
@@ -105,7 +108,7 @@ describe('06 geometric core (final research)', () => {
     expect(Math.abs(low.sumE - 180)).toBeLessThan(1e-6);
 
     const run = afterReport();
-    run.debugSolve(RESEARCH_2_5);
+    run.debugSolve(RESEARCH_ECHOES);
     const missed = run.submit('unknown', { type: 'core-bench', ...low });
     expect(missed?.solved).toBe(false);
     expect(missed?.feedback).toContain('260');
@@ -120,6 +123,6 @@ describe('06 geometric core (final research)', () => {
     expect(run.state.current.progress.logs.some((entry) => entry.id === 'experiment:core')).toBe(true);
     // everything in the campaign is now archived
     expect(run.active).toBeUndefined();
-    expect(run.state.current.progress.solvedPuzzles.length).toBe(21);
+    expect(run.state.current.progress.solvedPuzzles.length).toBe(22);
   });
 });

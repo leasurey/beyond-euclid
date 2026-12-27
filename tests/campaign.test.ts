@@ -159,8 +159,9 @@ describe('research campaign and v2 saves', () => {
     expect(complete.logs.list('experiment')).toHaveLength(1);
     for (const area of AREA_ORDER) {
       if (area === 'unknown') {
-        // 06 几何核心区 opens only once the 02–05 research tasks are archived
-        expect(complete.lockReason(area)).toContain('02–05');
+        // 06 曲率核心 opens only once all five echoes (01–05) are restored
+        expect(complete.lockReason(area)).toContain('01–05');
+        expect(complete.lockReason(area)).toContain('还剩 14 步');
         continue;
       }
       expect(complete.lockReason(area)).toBeNull();

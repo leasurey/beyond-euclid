@@ -15,13 +15,14 @@ import { disposeScene } from '../core/dispose';
 import { makeFloorTexture, makeGlyphTexture, makeLabelTexture } from '../core/textures';
 import { MeshBuilder, scaleRgb, type RGB } from '../core/MeshBuilder';
 import type { Actions, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
-import { makeWindow } from '../spatial/SpatialWindow';
+import { makeWindow, type SpatialWindow } from '../spatial/SpatialWindow';
 import { SpatialWindowRenderer } from '../spatial/SpatialWindowRenderer';
 import { doorFrameRects, doorGlowRects } from '../spatial/SpatialBoundary';
 import {
   describeRigidMotion,
   describeRigidMotionText,
   loopMapping,
+  orientedAngleDeg,
   trailMapping,
   type RigidMotionDescription,
 } from '../spatial/SpatialTraversal';
@@ -131,7 +132,7 @@ export class PortalWorld implements World {
     this.kind = kind;
     this.info = kind === 'paradox' ? AREAS.paradox : AREAS.unbound;
     this.topo = kind === 'paradox' ? buildParadoxTopology() : buildTwistedCorridorTopology();
-    this.copyDepth = kind === 'paradox' ? 2 : 3;
+    this.copyDepth = kind === 'paradox' ? 3 : 3;
     if (kind === 'paradox') {
       this.roomId = 'A';
       this.pos = [6, EYE_HEIGHT, 9.4];
@@ -266,6 +267,18 @@ export class PortalWorld implements World {
       // central plinth
       addWorldBox(opaque, [W / 2 - 0.75, 0, D / 2 - 0.75], [W / 2 + 0.75, 0.12, D / 2 + 0.75], [0.13, 0.14, 0.17]);
       addWorldBox(emissive, [W / 2 - 0.78, 0.0, D / 2 - 0.78], [W / 2 + 0.78, 0.02, D / 2 + 0.78], accent);
+      // A room-bound echo crystal gives each chamber its own silhouette and colour.
+      const crystalMat = new THREE.MeshBasicMaterial({ color: room.accent, transparent: true, opacity: 0.86, toneMapped: false });
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), crystalMat);
+      crystal.position.set(W / 2, 2.35, D / 2);
+      crystal.scale.set(0.92, 1.75, 0.92);
+      crystal.rotation.y = Math.PI / 4;
+      group.add(crystal);
+      const orbitMat = new THREE.MeshBasicMaterial({ color: room.accent, transparent: true, opacity: 0.48, toneMapped: false });
+      const orbit = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.018, 6, 44), orbitMat);
+      orbit.rotation.x = Math.PI / 2 + 0.28;
+      orbit.position.set(W / 2, 2.35, D / 2);
+      group.add(orbit);
     }
 
     const opaqueMesh = new THREE.Mesh(opaque.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, metalness: 0.12 }));
@@ -432,17 +445,27 @@ export class PortalWorld implements World {
         if (!proto) continue;
         const clone = proto.group.clone(true);
         if (node.depth >= 2 && node.via.length > 0) {
-          // A copy beyond the first doorway is only reachable through the doorway of its
-          // parent copy. Clip it to the visibility pyramid of that opening (the window it is
-          // seen through), so two shells that share a box in flat space (non-trivial
-          // holonomy) never both draw in the same view. Geometry and transforms are untouched.
-          const parent = byVia.get(node.via.slice(0, -1).join('>'));
-          const portal = this.topo.portals.find((p) => p.id === node.via[node.via.length - 1]);
-          if (parent && portal) {
+          // A copy beyond the first doorway is only reachable through the doorways of every
+          // ancestor copy on its path. Clip it to the visibility pyramids of ALL those
+          // openings (its parent's doorway and the doorways of the copies before it), so
+          // deeper recursion (03: three levels) stays inside the picture of each portal it
+          // belongs to. Geometry and transforms are untouched.
+          const chain: SpatialWindow[] = [];
+          for (let k = 1; k < node.via.length; k++) {
+            const parent = byVia.get(node.via.slice(0, k).join('>'));
+            const portal = this.topo.portals.find((p) => p.id === node.via[k]);
+            if (!parent || !portal) continue;
             const forward = portal.from === parent.roomId;
             const door = forward ? portal.doorwayFrom : portal.doorwayTo;
-            windows.addClippedCopy(clone, makeWindow(door, parent.transform), index);
+            chain.push(makeWindow(door, parent.transform));
           }
+          if (chain.length > 0) windows.addClippedCopy(clone, chain, index);
+          else windows.addBiasedCopy(clone, node.depth);
+        } else if (node.depth === 1) {
+          // Depth-1 copies meet the current room on shared boundary planes (walls, headers,
+          // door frames, glow strips). Bias them back so the room's own surfaces win the depth
+          // tie instead of z-fighting (this is what makes the door frames of 03 flicker).
+          windows.addBiasedCopy(clone, node.depth);
         }
         const m = new THREE.Matrix4().fromArray(node.transform);
         clone.applyMatrix4(m);
@@ -872,6 +895,17 @@ export class PortalWorld implements World {
       fields.push({ label: '携带向量', value: `a = (${this.arrowDir.map((v) => v.toFixed(3)).join(', ')})  初始 (1, 0, 0)`, mono: true });
       fields.push({ label: '与初始夹角', value: `θ = ${angle.toFixed(1)}°（经 acos(a·a₀) 实时计算；完整环绕 ${this.laps} 次 → 90° × ${this.laps} ≡ ${((mod * 90 + 360) % 360)}° mod 360°）`, mono: true });
       fields.push({ label: '已发现', value: `${this.lapDiscoveries} / 4 个环绕节点（90° · 180° · 270° · 360°）` });
+      {
+        const e2: [number, number, number] = [-this.arrowInit[1], this.arrowInit[0], 0];
+        const oriented = orientedAngleDeg(this.arrowDir, this.arrowInit, e2);
+        const mod = ((this.laps % 4) + 4) % 4;
+        const diff = (((oriented - mod * 90) % 360) + 360) % 360;
+        const consistent = diff < 0.2 || diff > 359.8;
+        fields.push({
+          label: '有向转角',
+          value: `θ₊ = ${oriented.toFixed(1)}°（0–360°，atan2(a·e₂, a·e₁)，e₂ = Rz(π/2)·a₀）· 与 90° × 圈数 ≡ ${mod * 90}° ${consistent ? '一致' : '不一致'} —— 有向角区分 90°（1 圈）与 270°（3 圈）`,
+        });
+      }
       formula =
         `粘合：T = F_N · Ry(π) · Rz(π/2) · F_Sᵀ（走廊两端粘合，绕行进轴扭转 90°）\n` +
         `和乐：R(T) = Rz(π/2) 在 (x, y) 平面旋转 90°、z 固定 → R⁴ = I，R² = −I\n` +
@@ -952,6 +986,7 @@ export class PortalWorld implements World {
       visited: [...this.visitedRooms].sort().join(' '),
       nearDoor: this.nearDoor?.portal.id ?? 'none',
       clipped: this.windows.count,
+      biased: this.windows.biasCount,
       clipsValid: this.windows.clipsValid() ? 1 : 0,
       path: this.roomTrail.join('>'),
       loop: this.lastLoop ? this.lastLoop.text : 'none',

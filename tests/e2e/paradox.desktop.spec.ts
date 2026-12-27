@@ -57,7 +57,7 @@ test('03 research: a two-door loop, a three-room loop and a four-room tour close
   const end = await pose(page);
   expect(end.loop).toContain('旋转 180.0°');
   expect(end.loop).toContain('非平凡和乐');
-  expect(end.clipped).toBe(6);
+  expect(end.clipped).toBe(16);
   expect(end.clipsValid).toBe(1);
 
   // --- sight inference: stand before the mirror door of C (pCD) and name the room seen through it ---

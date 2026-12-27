@@ -21,13 +21,13 @@ const SHOTS = process.env.E2E_SHOTS ?? 'bohr/qa/e2e';
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const AREAS = [
-  { id: 'nexus', cn: 'THE NEXUS', status: '已完成' },
-  { id: 'expanding', cn: '扩张之境', status: '已完成' },
-  { id: 'return', cn: '归返之境', status: '已完成' },
-  { id: 'paradox', cn: '悖论之境', status: '已完成' },
-  { id: 'beyond', cn: '维度之外', status: '部分完成' },
-  { id: 'unbound', cn: '失序之境', status: '部分完成' },
-  { id: 'unknown', cn: '未知之境', status: '实验性' },
+  { id: 'nexus', name: 'THE NEXUS', tagline: '欧几里得中央大厅' },
+  { id: 'expanding', name: 'THE EXPANDING', tagline: '三维双曲空间 H³' },
+  { id: 'return', name: 'THE RETURN', tagline: '三维球面空间 S³' },
+  { id: 'paradox', name: 'THE PARADOX', tagline: '拓扑连接实验' },
+  { id: 'beyond', name: 'THE BEYOND', tagline: '四维超立方体' },
+  { id: 'unbound', name: 'THE UNBOUND', tagline: '扭转门' },
+  { id: 'unknown', name: 'THE UNKNOWN', tagline: '三重曲率' },
 ];
 
 test.describe('boot & area registry', () => {
@@ -50,7 +50,7 @@ test.describe('boot & area registry', () => {
     expect(errors).toEqual([]);
   });
 
-  test('all seven spaces load with their status labels and render geometry', async ({ page }) => {
+  test('all seven spaces load with their chapter labels and render geometry', async ({ page }) => {
     const errors = watchErrors(page);
     await boot(page);
     for (const a of AREAS) {
@@ -61,8 +61,8 @@ test.describe('boot & area registry', () => {
       expect(s.drawCalls).toBeGreaterThan(0);
       expect(s.triangles).toBeGreaterThan(100);
       const tag = (await page.locator('#area-tag').innerText()).replace(/\u00a0/g, ' ');
-      expect(tag).toContain(a.cn);
-      expect(tag).toContain(a.status);
+      expect(tag).toContain(a.name);
+      expect(tag).toContain(a.tagline);
       await page.screenshot({ path: `${SHOTS}/area_${a.id}.png` });
     }
     const log = await logOf(page);

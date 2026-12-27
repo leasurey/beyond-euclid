@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Interactable, PlayerPose } from '../game/types';
+import { ECHO_DEFS } from '../game/Expedition';
 import { disposeScene } from '../core/dispose';
 import { makeFloorTexture, makeLabelTexture } from '../core/textures';
 import type { Actions, AreaId, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
@@ -14,6 +15,17 @@ interface Gate {
   shimmerMat: THREE.MeshBasicMaterial;
   pulses: THREE.Mesh[];
   lock?: THREE.Mesh;
+}
+
+interface EchoShard {
+  area: AreaId;
+  crystal: THREE.Mesh;
+  crystalMat: THREE.MeshBasicMaterial;
+  beam: THREE.Mesh;
+  beamMat: THREE.MeshBasicMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+  baseY: number;
+  phase: number;
 }
 
 const HALL_RADIUS = 57;
@@ -41,6 +53,7 @@ export class NexusWorld implements World {
   private nearGate: Gate | null = null;
   private research?: NexusResearch;
   private ringGlow = 0;
+  private echoShards: EchoShard[] = [];
 
   constructor(private readonly host: WorldHost) {
     this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / Math.max(1, window.innerHeight), 0.08, 320);
@@ -82,7 +95,7 @@ export class NexusWorld implements World {
     if (this.host.campaign) this.research = new NexusResearch(scene, this.host, this.pos, this.interactables);
     this.interactables.push({
       id: 'terminal', radius: 7.2, distance: () => Math.hypot(this.pos.x, this.pos.z),
-      prompt: () => this.host.taskId === 'sync' ? '启动研究终端' : this.host.taskId === 'report' ? '提交双曲测距报告' : '查阅研究档案',
+      prompt: () => this.host.taskId === 'sync' ? '启动中央终端' : this.host.taskId === 'report' ? '提交双曲测距报告' : '查阅折界日志',
       onInteract: () => {
         if (this.host.taskId === 'sync' || this.host.taskId === 'report') this.host.submit({ type: 'terminal' });
         else this.host.openLog();
@@ -125,6 +138,44 @@ export class NexusWorld implements World {
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.03;
       scene.add(ring);
+    }
+
+    // Five dormant echo crystals around the central halo: physical progress readout of the Fold.
+    progress(0.4, '唤醒沉睡的回声…');
+    {
+      const pedMat = new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.62, metalness: 0.42 });
+      const pedGeo = new THREE.CylinderGeometry(0.3, 0.46, 0.9, 8);
+      const cryGeo = new THREE.OctahedronGeometry(0.42, 0);
+      const beamGeo = new THREE.CylinderGeometry(0.022, 0.07, 6.4, 8, 1, true);
+      const ringGeo = new THREE.TorusGeometry(0.66, 0.026, 6, 44);
+      for (let k = 0; k < ECHO_DEFS.length; k++) {
+        const def = ECHO_DEFS[k];
+        const accent = AREAS[def.area].accent;
+        const theta = -Math.PI / 2 + ((k + 0.5) * Math.PI * 2) / ECHO_DEFS.length;
+        const x = Math.cos(theta) * 5.25;
+        const z = Math.sin(theta) * 5.25;
+        const ped = new THREE.Mesh(pedGeo, pedMat);
+        ped.position.set(x, 0.45, z);
+        ped.castShadow = true;
+        ped.receiveShadow = true;
+        scene.add(ped);
+        const crystalMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.2, toneMapped: false });
+        const crystal = new THREE.Mesh(cryGeo, crystalMat);
+        crystal.scale.set(0.9, 1.55, 0.9);
+        crystal.position.set(x, 2.05, z);
+        scene.add(crystal);
+        const beamMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.set(x, 4.2, z);
+        beam.visible = false;
+        scene.add(beam);
+        const ringMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.14, toneMapped: false });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(x, 0.92, z);
+        scene.add(ring);
+        this.echoShards.push({ area: def.area, crystal, crystalMat, beam, beamMat, ringMat, baseY: 2.05, phase: k * 1.27 });
+      }
     }
 
     progress(0.46, '竖立六座空间之门…');
@@ -352,6 +403,24 @@ export class NexusWorld implements World {
       child.position.set(Math.cos(a) * 6.6, 0, Math.sin(a) * 6.6);
     }
 
+    // echo crystals: restored = lit with a vertical beam; active = pulsing; dormant = dim
+    for (const shard of this.echoShards) {
+      const done = this.host.echoDone(shard.area);
+      const active = this.host.campaign && this.host.echoActive(shard.area);
+      const pulse = 0.5 + 0.5 * Math.sin(time * 1.9 + shard.phase);
+      shard.crystal.rotation.y = shard.phase + time * (done ? 0.6 : 0.22);
+      shard.crystal.position.y = shard.baseY + Math.sin(time * 1.15 + shard.phase) * 0.11;
+      shard.crystal.scale.set(
+        done ? 0.95 + 0.05 * pulse : active ? 0.86 + 0.06 * pulse : 0.72,
+        (done ? 1.6 + 0.08 * pulse : active ? 1.42 + 0.1 * pulse : 1.15),
+        done ? 0.95 + 0.05 * pulse : active ? 0.86 + 0.06 * pulse : 0.72,
+      );
+      shard.crystalMat.opacity = done ? 0.96 : active ? 0.45 + 0.35 * pulse : 0.15;
+      shard.beam.visible = done;
+      shard.beamMat.opacity = done ? 0.34 + 0.16 * pulse : 0;
+      shard.ringMat.opacity = done ? 0.72 + 0.2 * pulse : active ? 0.28 + 0.3 * pulse : 0.1;
+    }
+
     // gates: distance, visuals, prompt
     let nearest: Gate | null = null;
     let nearestRec = Infinity;
@@ -388,7 +457,7 @@ export class NexusWorld implements World {
     const rc = Math.hypot(this.pos.x, this.pos.z);
     if (rc < 10.5) {
       if (this.ringGlow === 0) this.ringGlow = 1;
-      this.host.discover('nexus-halo', '枢纽 · 中央光环：六条步道的交汇处');
+      this.host.discover('nexus-halo', '枢纽 · 中央光环：五枚回声晶柱围绕光环沉睡');
     }
 
     const visitedCount = AREA_ORDER.filter((a) => this.host.isVisited(a)).length;
@@ -403,7 +472,8 @@ export class NexusWorld implements World {
         { label: '坐标', value: `x ${this.pos.x.toFixed(2)}  y ${EYE.toFixed(2)}  z ${this.pos.z.toFixed(2)}  (m)`, mono: true },
         { label: '朝向', value: `yaw ${((this.yaw * 180) / Math.PI).toFixed(1)}°  pitch ${((this.pitch * 180) / Math.PI).toFixed(1)}°`, mono: true },
         { label: '测地线', value: '直线（欧氏测地线）· 长度 = 两点间欧氏距离' },
-        { label: '当前目标', value: '最近的空间之门（观察模式下显示直线连接）' },
+        { label: '当前目标', value: '最近的空间之门（观测模式显示直线连接）' },
+        { label: '折界回声', value: this.host.campaign ? `${this.host.echoCount()} / ${this.host.echoTotal()} 已归位 · 光环外的五根晶柱逐一点亮` : '自由探索模式：回声处于沉睡状态' },
         { label: '已到访空间', value: `${visitedCount} / 6` },
       ],
       target: nearest
@@ -447,5 +517,6 @@ export class NexusWorld implements World {
   dispose(): void {
     disposeScene(this.scene);
     this.scene.clear();
+    this.echoShards = [];
   }
 }

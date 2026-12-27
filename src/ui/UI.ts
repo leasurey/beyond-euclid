@@ -1,6 +1,7 @@
 import { AREAS, AREA_ORDER } from '../worlds/areas';
 import { formatDuration, type ExplorationLog } from '../core/ExplorationLog';
-import type { AreaInfo, ObservationData, SurveyDisplay } from '../core/types';
+import type { AreaInfo, ObservationData, ResonanceCue, SurveyDisplay } from '../core/types';
+import type { EchoStatus } from '../game/Expedition';
 import { CONSOLE_ORDER, SIGNAL_NAMES } from '../game/Survey';
 import type { LogCategory, LogEntry } from '../game/types';
 import type { SaveLoadError } from '../game/SaveManager';
@@ -40,12 +41,12 @@ const HINTS = `
   <span><kbd>Shift</kbd> 加速</span>
   <span><kbd>鼠标</kbd> 视角</span>
   <span><kbd>E</kbd> 交互</span>
-  <span><kbd>Tab</kbd> 几何观察</span>
+  <span><kbd>Tab</kbd> 观测仪</span>
   <span><kbd>Esc</kbd> 菜单</span>
 `;
 
 const CATEGORIES: Record<LogCategory, string> = {
-  map: '区域地图', space: '空间发现', geometry: '几何档案', experiment: '实验日志', task: '任务记录', puzzle: '谜题记录',
+  map: '空间地图', space: '空间发现', geometry: '几何档案', experiment: '回声记录', task: '历程记录', puzzle: '谜题记录',
 };
 
 export class UI {
@@ -63,6 +64,16 @@ export class UI {
   private logEl!: HTMLDivElement;
   private errorEl!: HTMLDivElement;
   private areaTagEl!: HTMLDivElement;
+  private echoRowEl!: HTMLDivElement;
+  private chapterEl!: HTMLDivElement;
+  private chapterTimer = 0;
+  private hintsTimer = 0;
+  private resonanceEl!: HTMLDivElement;
+  private resLeftEl!: HTMLElement;
+  private resRightEl!: HTMLElement;
+  private resStateEl!: HTMLElement;
+  private resCaptionEl!: HTMLElement;
+  private resonanceOn = false;
   private btnObserve!: HTMLButtonElement;
   private btnPause!: HTMLButtonElement;
   private btnContinue!: HTMLButtonElement;
@@ -112,49 +123,64 @@ export class UI {
           <circle cx="144.25" cy="-144.25" r="4" fill="currentColor" />
         </svg>
         <div class="entry-inner">
-          <div class="entry-kicker">Geometry field station · 01</div>
-          <h1>BEYOND EUCLID<span>非欧几何研究站</span></h1>
+          <div class="entry-kicker">A first-person descent into folded space</div>
+          <h1>BEYOND EUCLID<span>折界 · 非欧几何探索</span></h1>
           <p class="entry-lede">
-            在双曲空间里，眼前的中点真的是路程的一半吗？<br />
-            在<strong>无限回廊</strong>点亮三座光碑，找到中继点，把回波送回研究站。<br />
-            选择自由探索，可直接进入全部七个空间。
+            研究所沉入了一座不断折叠的建筑。<strong>五枚回声</strong>散落在六重空间里，维持着这里的距离、方向与回路。<br />
+            进入深处，观察空间的异样，试出它的规律，找回五枚回声，在<strong>曲率核心</strong>重新点亮出口。
           </p>
           <div class="entry-actions">
-            <button class="btn-primary entry-continue" id="btn-continue" type="button" hidden>继续游戏<span class="arrow"></span></button>
-            <button class="btn-primary" id="btn-mission" type="button">研究任务 · 无限回廊<span class="arrow"></span></button>
+            <button class="btn-primary entry-continue" id="btn-continue" type="button" hidden>继续旅程<span class="arrow"></span></button>
+            <button class="btn-primary" id="btn-mission" type="button">进入折界 · 寻找五枚回声<span class="arrow"></span></button>
             <button class="btn-secondary" id="btn-start" type="button">自由探索</button>
             <div class="entry-note">
-              电脑优先，兼容手机（横屏体验更佳）<br />
-              建议佩戴耳机 · 首次点击画面后鼠标将锁定视角
+              探索 · 观察 · 试步 · 解谜 · 归还回声<br />
+              电脑与手机横屏可玩 · 点击画面后锁定视角
             </div>
           </div>
           <nav class="entry-links" aria-label="主菜单">
-            <button type="button" id="entry-log">研究档案</button>
+            <button type="button" id="entry-log">探索日志</button>
             <button type="button" id="entry-settings">游戏设置</button>
             <button type="button" id="entry-about">关于</button>
           </nav>
           <div id="save-warning" role="status"></div>
           <div class="entry-meta">
-            <div><b>01 · 双曲空间 H³</b><span>K = −1 · 双曲面模型计算 / 庞加莱球显示</span></div>
-            <div><b>02 · 球面空间 S³</b><span>K = +1 · 沿测地线 2π 回到原点</span></div>
-            <div><b>03 · 拓扑连接</b><span>欧氏房间 + 刚体粘合门洞（非曲率）</span></div>
-            <div><b>04 · 四维结构</b><span>超立方体的投影、旋转与三维截面</span></div>
+            <div><b>01 · 测地回声</b><span>双曲空间里，中点并不在画面的正中</span></div>
+            <div><b>02 · 归返回响</b><span>沿同一直线走下去，回到出发之处</span></div>
+            <div><b>03 · 悖论回响</b><span>不同的门把同一间房接成不同的回路</span></div>
+            <div><b>04 · 维度回响</b><span>转动四维物体，切开它的三维截面</span></div>
+            <div><b>05 · 失序回响</b><span>穿过扭转门，携带的方向每次转 90°</span></div>
           </div>
         </div>
-        <div class="entry-foot">Field study 01<br />Hyperbolic distance</div>
+        <div class="entry-foot">Five echoes<br />One fold</div>
       </div>
 
       <div class="hud" id="hud">
         <div class="hud-scrim-top"></div>
         <div class="hud-top">
-          <div class="area-tag" id="area-tag"></div>
+          <div class="hud-left">
+            <div class="area-tag" id="area-tag"></div>
+            <div class="echo-row" id="echo-row"></div>
+          </div>
           <div class="hud-actions">
-            <button class="icon-btn" id="btn-observe" type="button">◎ <span class="label-long">几何观察</span><span class="kbd-mini">Tab</span></button>
-            <button class="icon-btn" id="btn-log" type="button">◫ <span class="label-long">探索记录</span></button>
+            <button class="icon-btn" id="btn-observe" type="button">◎ <span class="label-long">观测仪</span><span class="kbd-mini">Tab</span></button>
+            <button class="icon-btn" id="btn-log" type="button">◫ <span class="label-long">日志</span></button>
             <button class="icon-btn" id="btn-pause" type="button">☰ <span class="label-long">菜单</span><span class="kbd-mini">Esc</span></button>
           </div>
         </div>
+        <div class="chapter" id="chapter" aria-live="polite">
+          <div class="chapter-idx" id="chapter-idx"></div>
+          <div class="chapter-name" id="chapter-name"></div>
+          <div class="chapter-cn" id="chapter-cn"></div>
+          <div class="chapter-line" id="chapter-line"></div>
+        </div>
         <div class="reticle" id="reticle"></div>
+        <div class="resonance" id="resonance" aria-hidden="true">
+          <div class="res-side res-left"><i id="res-left"></i></div>
+          <div class="res-core"><b></b><span id="res-state"></span></div>
+          <div class="res-side res-right"><i id="res-right"></i></div>
+          <div class="res-caption" id="res-caption">测地回声</div>
+        </div>
         <div class="objective" id="objective" aria-live="polite"></div>
         <div class="prompt" id="prompt"><span class="key" id="prompt-key">E</span><span id="prompt-text"></span></div>
         <div id="survey" hidden>
@@ -205,8 +231,8 @@ export class UI {
           <div id="task-hints" aria-live="polite"></div>
           <div class="menu-list">
             <button class="menu-btn primary" id="pause-resume" type="button">继续探索 <span class="sub">Esc</span></button>
-            <button class="menu-btn" id="pause-observe" type="button">几何观察模式 <span class="sub">Tab · 显示数学结构与数据</span></button>
-            <button class="menu-btn" id="pause-log" type="button">探索记录 <span class="sub">已到访空间与发现</span></button>
+            <button class="menu-btn" id="pause-observe" type="button">观测仪 <span class="sub">Tab · 查看空间背后的数学结构</span></button>
+            <button class="menu-btn" id="pause-log" type="button">探索日志 <span class="sub">回声、发现与空间档案</span></button>
             <button class="menu-btn" id="pause-save" type="button">保存进度 <span class="sub" id="save-status" role="status">写入本机存档</span></button>
             <button class="menu-btn" id="pause-nexus" type="button">返回枢纽 <span class="sub">THE NEXUS</span></button>
             <button class="menu-btn" id="pause-menu" type="button">返回主菜单 <span class="sub">保留当前存档</span></button>
@@ -251,10 +277,10 @@ export class UI {
       </div>
 
       <div class="modal" id="log">
-        <div class="card wide" role="dialog" aria-modal="true" aria-label="探索记录">
-          <div class="card-kicker">Field Notes · 探索记录</div>
-          <h2>研究档案</h2>
-          <p class="lede">统计汇总本机历次探索。任务、发现与实验按当前进度归档。</p>
+        <div class="card wide" role="dialog" aria-modal="true" aria-label="探索日志">
+          <div class="card-kicker">Field Notes · 探索日志</div>
+          <h2>折界手记</h2>
+          <p class="lede">统计本机历次探索。回声、谜题与发现按当前进度归档。</p>
           <div id="log-body"></div>
           <div class="menu-list" style="margin-top: 18px; margin-bottom: 0">
             <button class="menu-btn primary" id="log-close" type="button">返回空间</button>
@@ -262,14 +288,14 @@ export class UI {
         </div>
       </div>
 
-      <div class="modal" id="ending" aria-label="几何核心已启动">
-        <div class="card" role="dialog" aria-modal="true" aria-label="研究完成">
-          <div class="card-kicker">Core online · 几何核心</div>
-          <h2>几何核心已启动</h2>
-          <p class="lede">三种曲率在同一张实验台上对齐：E³ 的内角和恒为 180°，S³ 盈余，H³ 亏损。双曲测距、球面归返、拓扑闭环、四维截面与扭转和乐的研究档案都已归档。</p>
+      <div class="modal" id="ending" aria-label="折界重新开启">
+        <div class="card" role="dialog" aria-modal="true" aria-label="旅途完成">
+          <div class="card-kicker">The Fold reopens · 曲率核心</div>
+          <h2>折界重新开启</h2>
+          <p class="lede">五枚回声归位，三重曲率在同一座核心中对齐：E³ 永远 180°，S³ 向外盈余，H³ 向内亏损。门洞、方向与维度重新接合，折界深处露出一条出口。你可以继续留在其中，探索那些尚未被读完的空间。</p>
           <div class="log-summary" id="ending-stats"></div>
           <div class="menu-list" style="margin-top: 18px; margin-bottom: 0">
-            <button class="menu-btn primary" id="ending-continue" type="button">继续探索 <span class="sub">留在未知之境</span></button>
+            <button class="menu-btn primary" id="ending-continue" type="button">继续探索 <span class="sub">留在曲率核心</span></button>
             <button class="menu-btn" id="ending-menu" type="button">返回主菜单 <span class="sub">保留当前存档</span></button>
           </div>
         </div>
@@ -290,6 +316,13 @@ export class UI {
     this.errorEl = this.$('error-banner') as HTMLDivElement;
     this.areaPanelEl = this.$('area-panel') as HTMLDivElement;
     this.areaTagEl = this.$('area-tag') as HTMLDivElement;
+    this.echoRowEl = this.$('echo-row') as HTMLDivElement;
+    this.chapterEl = this.$('chapter') as HTMLDivElement;
+    this.resonanceEl = this.$('resonance') as HTMLDivElement;
+    this.resLeftEl = this.$('res-left');
+    this.resRightEl = this.$('res-right');
+    this.resStateEl = this.$('res-state');
+    this.resCaptionEl = this.$('res-caption');
     this.btnObserve = this.$('btn-observe') as HTMLButtonElement;
     this.btnPause = this.$('btn-pause') as HTMLButtonElement;
     this.btnContinue = this.$('btn-continue') as HTMLButtonElement;
@@ -497,6 +530,8 @@ export class UI {
     this.setAreaPanelOpen(false);
     this.closePause();
     this.hideEnding();
+    this.hideChapter();
+    this.setResonance(null);
   }
 
   private openEntryPanel(panel: 'settings' | 'about'): void {
@@ -514,6 +549,17 @@ export class UI {
 
   setHudVisible(v: boolean): void {
     this.hudEl.classList.toggle('visible', v);
+    window.clearTimeout(this.hintsTimer);
+    const hints = this.hudEl.querySelector('.hints');
+    hints?.classList.remove('quiet');
+    if (v) {
+      // The control legend is a tutorial aid; let it recede once the player is moving.
+      this.hintsTimer = window.setTimeout(() => hints?.classList.add('quiet'), 14000);
+    }
+    if (!v) {
+      this.hideChapter();
+      this.setResonance(null);
+    }
   }
 
   /* ---------------------------------------------------------------- loading & fade */
@@ -546,25 +592,79 @@ export class UI {
   /* ---------------------------------------------------------------- area & prompt */
 
   setArea(info: AreaInfo): void {
-    const statusClass =
-      info.status === '已完成' ? 'status-done' : info.status === '部分完成' ? 'status-partial' : 'status-exp';
     this.root.style.setProperty('--accent', info.accent);
     document.body.style.setProperty('--accent', info.accent);
     document.body.dataset.area = info.id;
+    // Permanent HUD keeps only the chapter identity; status and geometry live in the instrument panel.
     this.areaTagEl.innerHTML = `
       <div class="row">
         <span class="idx">${info.index}</span>
         <span class="name">${info.name}</span>
         <span class="cn">${info.cn}</span>
       </div>
-      <div class="geo">
-        <span class="badge ${statusClass}">${info.status}</span>
-        <span>${info.geometryLabel}</span>
-      </div>
+      <div class="geo">${info.tagline}</div>
     `;
     this.pauseGotoBtn.style.display = info.id === 'nexus' ? 'none' : '';
     this.areaPanelEl.classList.remove('open');
     this.areaPanelEl.innerHTML = '';
+    this.setResonance(null);
+  }
+
+  /** Campaign strip: five echo pips, restored / active / dormant. Hidden in free exploration. */
+  setEchoes(echoes: EchoStatus[], campaign: boolean): void {
+    if (!campaign) {
+      this.echoRowEl.innerHTML = '';
+      this.echoRowEl.hidden = true;
+      return;
+    }
+    this.echoRowEl.hidden = false;
+    const tone = (area: string): string => AREAS[area as keyof typeof AREAS]?.accent ?? '#e8e6e1';
+    this.echoRowEl.innerHTML = echoes
+      .map((echo) => {
+        const info = AREAS[echo.area];
+        const cls = echo.done ? 'done' : echo.active ? 'active' : 'dormant';
+        return `<span class="echo-pip ${cls}" style="--ec:${tone(echo.area)}" title="${info.index} ${echo.title} · ${echo.step}/${echo.steps}">
+          <i></i><em>${info.index} ${echo.title}</em>
+        </span>`;
+      })
+      .join('');
+  }
+
+  /** Brief chapter card after an area transition (non-blocking). */
+  showChapter(info: AreaInfo, epigraph?: string): void {
+    window.clearTimeout(this.chapterTimer);
+    this.$('chapter-idx').textContent = `${info.index} · ${info.name}`;
+    this.$('chapter-name').textContent = info.cn;
+    this.$('chapter-cn').textContent = info.tagline;
+    this.$('chapter-line').textContent = epigraph ?? info.epigraph;
+    this.chapterEl.style.setProperty('--accent', info.accent);
+    this.chapterEl.classList.add('show');
+    this.chapterTimer = window.setTimeout(() => this.chapterEl.classList.remove('show'), 3200);
+  }
+
+  hideChapter(): void {
+    window.clearTimeout(this.chapterTimer);
+    this.chapterEl.classList.remove('show');
+  }
+
+  /** Non-numerical echo feedback (01 geodesic midpoint puzzle). */
+  setResonance(cue: ResonanceCue | null): void {
+    if (!cue) {
+      if (this.resonanceOn) {
+        this.resonanceOn = false;
+        this.resonanceEl.classList.remove('visible');
+      }
+      return;
+    }
+    if (!this.resonanceOn) {
+      this.resonanceOn = true;
+      this.resonanceEl.classList.add('visible');
+    }
+    this.resonanceEl.dataset.state = cue.state;
+    this.resLeftEl.style.transform = `scaleX(${Math.max(0.04, Math.min(1, cue.left)).toFixed(3)})`;
+    this.resRightEl.style.transform = `scaleX(${Math.max(0.04, Math.min(1, cue.right)).toFixed(3)})`;
+    this.resStateEl.textContent = cue.text;
+    this.resCaptionEl.textContent = cue.state === 'ready' ? '测地回声 · 已重合 · 按 E 锚定' : '测地回声 · 让两侧等强并靠向中线';
   }
 
   setPrompt(text: string | null, key = 'E'): void {

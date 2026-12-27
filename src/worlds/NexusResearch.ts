@@ -169,7 +169,7 @@ export class NexusResearch {
     g.fillText(`双曲测距   ${progress} / 3`, 430, 189);
     g.fillStyle = '#f6f6fa';
     g.font = '47px "Microsoft YaHei", sans-serif';
-    const next = this.route.visible ? '沿金色箭头去 01 门' : !task ? '报告已归档' : done ? '提交测距报告' : '启动研究终端';
+    const next = this.route.visible ? '沿金色箭头去 01 门' : !task ? '报告已归档' : done ? '提交测距报告' : '启动中央终端';
     g.fillText(next, 430, 319);
     this.map.needsUpdate = true;
   }

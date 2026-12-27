@@ -1,6 +1,6 @@
 {
   "url": "https://leasurey.github.io/beyond-euclid/",
-  "time": "2026-12-27T03:01:30.762Z",
+  "time": "2026-12-27T03:34:34.471Z",
   "steps": [
     {
       "step": "nexus",
@@ -16,7 +16,7 @@
         "transitioning": false,
         "cursorMode": false,
         "touch": false,
-        "fps": 60.06587870567713,
+        "fps": 38.737168312996296,
         "renderScale": 1,
         "drawCalls": 69,
         "triangles": 18532,
@@ -24,18 +24,18 @@
           "visited": 0,
           "totalAreas": 6,
           "discoveries": 0,
-          "totalSeconds": 1.3662999999999998
+          "totalSeconds": 0.8830000000000003
         },
-        "frame": 91,
+        "frame": 56,
         "prompt": null
       }
     },
     {
       "step": "expanding",
       "area": "expanding",
-      "drawCalls": 6,
-      "triangles": 246172,
-      "fps": 50,
+      "drawCalls": 7,
+      "triangles": 246174,
+      "fps": 41,
       "pose": {
         "area": "expanding",
         "x0": 1,
@@ -59,6 +59,7 @@
         "snaps": 0,
         "recenters": 0,
         "geoUpdates": 0,
+        "obsFrames": 8,
         "anchorDist": 0
       }
     },
@@ -89,7 +90,7 @@
       "area": "paradox",
       "drawCalls": 10,
       "triangles": 39560,
-      "fps": 56,
+      "fps": 47,
       "pose": {
         "area": "paradox",
         "room": "A",
@@ -114,13 +115,13 @@
       "area": "beyond",
       "drawCalls": 90,
       "triangles": 9726,
-      "fps": 39,
+      "fps": 58,
       "pose": {
         "area": "beyond",
         "x": 0,
         "z": 9.6,
         "yaw": 0,
-        "ax": 0.7864639999999997,
+        "ax": 0.929984,
         "c": 0,
         "mode": "perspective",
         "slicePoints": 12,
@@ -149,7 +150,7 @@
         "arrowZ": 0,
         "laps": 0,
         "visited": "C",
-        "nearDoor": "none",
+        "nearDoor": "twist",
         "clipped": 2,
         "clipsValid": 1,
         "path": "C",
@@ -161,7 +162,7 @@
       "area": "unknown",
       "drawCalls": 17,
       "triangles": 2048,
-      "fps": 60,
+      "fps": 50,
       "pose": {
         "area": "unknown",
         "x": 0,

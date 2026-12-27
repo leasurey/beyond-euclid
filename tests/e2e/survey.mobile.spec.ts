@@ -43,7 +43,7 @@ test('mobile survey: tap the three signals, recover from a wrong choice and orie
   await expect.poll(async () => {
     await tp(page, 0, 5);
     return (await st(page)).prompt;
-  }).toContain('启动研究终端');
+  }).toContain('启动中央终端');
   await page.tap('#btn-interact');
   await expect.poll(async () => (await st(page)).task).toBe('triangulate');
   await tp(page, 0, -28);

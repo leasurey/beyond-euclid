@@ -33,7 +33,7 @@ test('research foyer: walk to the console, resume, then unlock gate 01 only at t
   expect(await st(page)).toMatchObject({ area: 'nexus', transitioning: false, task: 'sync' });
 
   await tp(page, 0, 5);
-  await expect(prompt).toContainText('启动研究终端');
+  await expect(prompt).toContainText('启动中央终端');
   await page.keyboard.press('e');
   await expect.poll(async () => (await st(page)).task).toBe('triangulate');
   await tp(page, 0, -28);

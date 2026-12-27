@@ -249,3 +249,48 @@ describe('doorway crossings (tryCross) in both directions', () => {
 
 // keep THREE import used for type completeness of the plane helpers in future extensions
 void THREE;
+
+
+describe('copy depth management (flicker fix)', () => {
+  it('depth-1 copies get polygonOffset; clipped copies get clipping planes and a stronger offset', async () => {
+    const { SpatialWindowRenderer } = await import('../src/spatial/SpatialWindowRenderer');
+    const r = new SpatialWindowRenderer();
+    const src = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const a = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), src);
+    r.addBiasedCopy(a, 1);
+    const biased = a.material as THREE.MeshBasicMaterial;
+    expect(biased).not.toBe(src);
+    expect(biased.polygonOffset).toBe(true);
+    expect(biased.polygonOffsetFactor).toBe(4);
+    expect(biased.polygonOffsetUnits).toBe(8);
+    expect(biased.clippingPlanes ?? null).toBeNull();
+    expect(r.biasCount).toBe(1);
+    expect(r.count).toBe(0);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), src);
+    r.addClippedCopy(
+      b,
+      makeWindow({ origin: [0, 1.6, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1], width: 2.4, height: 3.2 }, identity4()),
+      7,
+    );
+    const clipped = b.material as THREE.MeshBasicMaterial;
+    expect(Array.isArray(clipped.clippingPlanes)).toBe(true);
+    expect((clipped.clippingPlanes as THREE.Plane[]).length).toBe(4);
+    expect(clipped.polygonOffsetFactor).toBe(3);
+    expect(r.count).toBe(1);
+    r.clear();
+    expect(r.count).toBe(0);
+    expect(r.biasCount).toBe(0);
+  });
+});
+describe('oriented holonomy angle', () => {
+  it('distinguishes 90° from 270° in the twist plane', async () => {
+    const { orientedAngleDeg } = await import('../src/spatial/SpatialTraversal');
+    const e1: Vec3 = [1, 0, 0];
+    const e2: Vec3 = [0, 1, 0];
+    expect(orientedAngleDeg([1, 0, 0], e1, e2)).toBeCloseTo(0, 6);
+    expect(orientedAngleDeg([0, 1, 0], e1, e2)).toBeCloseTo(90, 6);
+    expect(orientedAngleDeg([-1, 0, 0], e1, e2)).toBeCloseTo(180, 6);
+    expect(orientedAngleDeg([0, -1, 0], e1, e2)).toBeCloseTo(270, 6);
+    expect(orientedAngleDeg([1, -1, 0], e1, e2)).toBeCloseTo(315, 6);
+  });
+});

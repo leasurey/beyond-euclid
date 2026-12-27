@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { goto, pose, setSlider, st, tap, tp, waitArea, watchErrors } from './helpers';
+import { goto, pose, setSlider, st, tap, tp, waitArea, watchErrors, watchToasts, seenToasts } from './helpers';
 
 /**
  * 04 THE BEYOND research side quest: stop the auto-rotation, move the 4D rotation and the
@@ -23,6 +23,7 @@ test('04 research: cut a tetrahedron, a truncated tetrahedron and a hexagonal pr
   // stop the automatic 4D rotation
   await tap(page, 'KeyR');
   expect((await pose(page)).auto).toBe(0);
+  await watchToasts(page);
 
   // stand in front of the section exhibit (debug teleport only positions the observer)
   await tp(page, 3.7, 1.6);
@@ -39,7 +40,7 @@ test('04 research: cut a tetrahedron, a truncated tetrahedron and a hexagonal pr
   await setSlider(page, '#fd-c', 0);
   expect((await pose(page)).sliceBase).toBe('平行六面体');
   await record();
-  await expect(page.locator('#toasts')).toContainText('还不是「四面体」');
+  await expect.poll(async () => await seenToasts(page), { timeout: 8000 }).toContain('还不是「四面体」');
   expect((await st(page)).task).toBe('beyond-tetra');
 
   // the diagonal orientation; moving c inward walks the corner → centre family
@@ -64,6 +65,6 @@ test('04 research: cut a tetrahedron, a truncated tetrahedron and a hexagonal pr
   expect((await pose(page)).sliceBase).toBe('六棱柱');
   await record();
   await expect.poll(async () => (await st(page)).task).toBe('complete');
-  await expect(page.locator('#toasts')).toContainText('完成 · 截面 · 六棱柱');
+  await expect.poll(async () => await seenToasts(page), { timeout: 8000 }).toContain('完成 · 截面 · 六棱柱');
   expect(errors).toEqual([]);
 });

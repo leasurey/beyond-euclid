@@ -23,7 +23,7 @@ import { disposeScene } from '../core/dispose';
 import { MeshBuilder, addBox, h3Placer, mixRgb, type RGB } from '../core/MeshBuilder';
 import { TubeBuffer } from '../core/TubeBuffer';
 import { createSpaceBasicMaterial, createSpaceStandardMaterial, createSpaceUniforms, setSpaceView, type SpaceUniforms } from '../core/SpaceMaterial';
-import type { Actions, FrameOutput, InputSnapshot, LookDelta, ObservationData } from '../core/types';
+import type { Actions, FrameOutput, InputSnapshot, LookDelta, ObservationData, ResonanceCue } from '../core/types';
 import { AREAS } from './areas';
 import type { World, WorldHost } from './World';
 
@@ -115,6 +115,9 @@ export class HyperbolicWorld implements World {
   private geoTube: TubeBuffer | null = null;
   private geoPoints: Vec3[] = [];
   private geoUpdates = 0;
+  /** World-space beacon at the true geodesic midpoint of 碑·壹 and 碑·贰 (shown during the echo puzzle). */
+  private echoCue: THREE.Mesh | null = null;
+  private echoCueMat: THREE.MeshBasicMaterial | null = null;
   /** Geodesic-beam exhibit data (start point and its two ray directions, world chart). */
   private beam: { start: Vec4; dirA: Vec4; dirB: Vec4 } | null = null;
   /** Observation window: screen quad, remote view isometry (world chart), ping-pong render targets. */
@@ -197,7 +200,43 @@ export class HyperbolicWorld implements World {
         });
       },
     },
+    {
+      id: 'equidistant', radius: 1.1,
+      distance: () => this.midInfo()?.dMid ?? Infinity,
+      enabled: () => this.host.taskId === 'equidistant',
+      prompt: () => {
+        const m = this.midInfo();
+        if (!m) return '测地回声';
+        const equal = Math.abs(m.d1 - m.d2) <= 0.08;
+        const state = equal && m.dMid <= 0.4 ? ' · 回声重合' : equal ? ' · 两边等强' : m.d1 < m.d2 ? ' · 偏向碑·壹' : ' · 偏向碑·贰';
+        return `锚定测地回声 · 距碑·壹 ${m.d1.toFixed(2)} / 距碑·贰 ${m.d2.toFixed(2)} / 距中点 ${m.dMid.toFixed(2)}${state}`;
+      },
+      onInteract: () => {
+        const m = this.midInfo();
+        if (!m) return;
+        this.host.submit({
+          type: 'equidistant',
+          d1: Number(m.d1.toFixed(3)),
+          d2: Number(m.d2.toFixed(3)),
+          mid: Number(m.dMid.toFixed(3)),
+        });
+      },
+    },
   ];
+
+  /**
+   * Live readout for the equidistant-point puzzle: distance to landmarks[1], landmarks[2]
+   * and to the geodesic midpoint between them, all computed from the engine each call.
+   */
+  private midInfo(): { d1: number; d2: number; dMid: number } | null {
+    if (this.landmarks.length < 3) return null;
+    const H = this.H;
+    const a = mulMat4Vec(this.worldT, this.landmarks[1].point);
+    const b = mulMat4Vec(this.worldT, this.landmarks[2].point);
+    const geo = H.geodesic(a, b);
+    const mid = geo.at(geo.length / 2);
+    return { d1: H.distance(this.p, a), d2: H.distance(this.p, b), dMid: H.distance(this.p, mid) };
+  }
   private stats = { vertices: 0, edges: 0, edgeLength: 0, cutoff: 0 };
   private startToVertex = 0;
   private deepDiscovered = false;
@@ -268,7 +307,7 @@ export class HyperbolicWorld implements World {
         pts,
         (k) => {
           const r2 = pts[k][0] * pts[k][0] + pts[k][1] * pts[k][1] + pts[k][2] * pts[k][2];
-          return (0.027 * (1 - r2)) / 2;
+          return (0.019 * (1 - r2)) / 2;
         },
         sides,
         colorFor(H.distanceFromBallCentre(pts[0])),
@@ -292,7 +331,7 @@ export class HyperbolicWorld implements World {
       if (r2 > 0.86 * 0.86) continue;
       const d = H.distanceFromBallCentre(u);
       const c = mixRgb([1.0, 0.88, 0.62], [0.62, 0.6, 0.62], clamp(d / 4.6, 0, 1));
-      mbNodes.octa(u, Math.max((0.058 * (1 - r2)) / 2, 0.0012), c);
+      mbNodes.octa(u, Math.max((0.044 * (1 - r2)) / 2, 0.001), c);
     }
     const nodeMat = createSpaceBasicMaterial(this.patchUniforms, { vertexColors: true, toneMapped: true });
     scene.add(new THREE.Mesh(mbNodes.build(), nodeMat));
@@ -519,6 +558,46 @@ export class HyperbolicWorld implements World {
     if (this.host.campaign) {
       this.survey = new SurveyInstrument(this.host, H, scene, this.uniforms, origin, this.landmarks.slice(1).map((lm) => lm.point));
     }
+
+    // World-space echo beacon at the TRUE geodesic midpoint of 碑·壹 and 碑·贰.
+    // Computed from the same engine as the puzzle; it brightens only as the visitor closes in.
+    {
+      const a = this.landmarks[1].point;
+      const b = this.landmarks[2].point;
+      const midGeo = H.geodesic(a, b);
+      const mid = midGeo.at(midGeo.length / 2);
+      const upMid = mnorm4(H.transportVector(u0, origin, mid));
+      const groundMid = H.exp(mid, upMid, -eyeDrop);
+      const mbCue = new MeshBuilder();
+      const radiusAt = (q: Vec3, intrinsic: number): number => {
+        const r2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
+        return Math.max((intrinsic * (1 - r2)) / 2, 0.0006);
+      };
+      const beamPts: Vec3[] = [];
+      for (let i = 0; i <= 16; i++) beamPts.push(H.project(H.exp(groundMid, upMid, 0.04 + (3.25 * i) / 16)));
+      mbCue.tube(beamPts, (i) => radiusAt(beamPts[i], 0.055), 5, [1.0, 0.78, 0.42], [1.0, 0.78, 0.42]);
+      // a floating gold core marks the exact point in space (the vertical beam alone can blend into the lattice)
+      const gem = H.project(H.exp(mid, upMid, 0.22));
+      mbCue.octa(gem, 0.095, [1.0, 0.93, 0.7]);
+      const fg0 = mnorm4(H.transportVector(f0, origin, groundMid));
+      const rg0 = mnorm4(H.transportVector(this.r, origin, groundMid));
+      const haloPts: Vec3[] = [];
+      for (let k = 0; k <= 40; k++) {
+        const ang = (2 * Math.PI * k) / 40;
+        const dir = mnorm4(add4(scale4(fg0, Math.cos(ang)), scale4(rg0, Math.sin(ang))));
+        haloPts.push(H.project(H.exp(groundMid, dir, 0.36)));
+      }
+      mbCue.tube(haloPts, (i) => radiusAt(haloPts[i], 0.028), 4, [1.0, 0.82, 0.5], [1.0, 0.82, 0.5]);
+      const cueMat = createSpaceBasicMaterial(this.uniforms, {
+        vertexColors: true, toneMapped: false, transparent: true, opacity: 0.26, depthWrite: false,
+      });
+      const cue = new THREE.Mesh(mbCue.build(), cueMat);
+      cue.visible = false;
+      cue.frustumCulled = false;
+      scene.add(cue);
+      this.echoCue = cue;
+      this.echoCueMat = cueMat;
+    }
     scene.add(new THREE.Mesh(mbStone.build(), createSpaceStandardMaterial(this.uniforms, { vertexColors: true, roughness: 0.78, metalness: 0.08 })));
     scene.add(
       new THREE.Mesh(
@@ -595,14 +674,22 @@ export class HyperbolicWorld implements World {
     // start the guide line slightly ahead of the eye so it never fills the view
     const s0 = Math.min(0.55, geo.length * 0.4);
     for (let i = 0; i <= seg; i++) {
-      const pt = H.project(geo.at(s0 + ((geo.length - s0) * i) / seg));
+      const raw = H.project(geo.at(s0 + ((geo.length - s0) * i) / seg));
+      const rr = Math.hypot(raw[0], raw[1], raw[2]);
+      // The Poincaré chart saturates at |u| = 1: float32 positions there hit the shader's
+      // 1 - |u|² cliff and produce garbage vertices. Keep the guide inside the stable ball.
+      let pt = raw;
+      if (!Number.isFinite(rr) || rr > 0.995) {
+        const sc = Number.isFinite(rr) && rr > 1e-12 ? 0.995 / rr : 0;
+        pt = [raw[0] * sc, raw[1] * sc, raw[2] * sc];
+      }
       this.geoPoints[i] = pt; // same array slot: the tube buffer only reads it
     }
     // Same ring/radius convention as MeshBuilder.tube, written into the existing buffers.
     this.geoTube.update(this.geoPoints, (i) => {
       const qq = this.geoPoints[i];
       const r2 = qq[0] * qq[0] + qq[1] * qq[1] + qq[2] * qq[2];
-      return (0.008 * (1 - r2)) / 2;
+      return Math.max((0.008 * Math.max(1 - r2, 0)) / 2, 0.0004);
     });
     this.geoUpdates++;
     this.lastGeoP = [...this.p] as Vec4;
@@ -768,6 +855,48 @@ export class HyperbolicWorld implements World {
     }
     this.survey?.update(this.p, this.f, this.u, this.r, this.pitch, this.worldT, time, actions.signal);
 
+    /* ---- 01 geodesic echo: in-world beacon + non-numerical resonance cue ---- */
+    let resonance: ResonanceCue | null = null;
+    {
+      const echo = this.host.taskId === 'equidistant' ? this.midInfo() : null;
+      if (this.echoCue && this.echoCueMat) {
+        this.echoCue.visible = !!echo;
+        if (echo) {
+          const ready = Math.abs(echo.d1 - echo.d2) <= 0.08 && echo.dMid <= 0.4;
+          const near = clamp(1 - echo.dMid / 2.4, 0, 1);
+          this.echoCueMat.opacity = (ready ? 0.95 : 0.16 + 0.72 * near) * (this.observing ? 0.55 : 1);
+        }
+      }
+      if (echo) {
+        const diff = Math.abs(echo.d1 - echo.d2);
+        const ready = diff <= 0.08 && echo.dMid <= 0.4;
+        const s1 = 1 / (echo.d1 + 0.15);
+        const s2 = 1 / (echo.d2 + 0.15);
+        let state: ResonanceCue['state'];
+        let text: string;
+        if (ready) {
+          state = 'ready';
+          text = '两边等强 · 中点重合 · 按 E 锚定';
+        } else if (diff <= 0.08) {
+          state = 'balanced';
+          text = '两边等强 · 沿中线继续靠近';
+        } else if (echo.dMid <= 0.4) {
+          state = 'near';
+          text = `已靠近中点 · 向${echo.d1 > echo.d2 ? '碑·壹' : '碑·贰'}移动`;
+        } else {
+          state = echo.d1 < echo.d2 ? 'left' : 'right';
+          text = `回声偏向 ${state === 'left' ? '碑·壹' : '碑·贰'}`;
+        }
+        resonance = {
+          state,
+          left: clamp(s1 / (s1 + s2), 0.05, 0.95),
+          right: clamp(s2 / (s1 + s2), 0.05, 0.95),
+          midpoint: clamp(1 - echo.dMid / 2.5, 0, 1),
+          text,
+        };
+      }
+    }
+
     /* ---- live readouts (all computed from the engine every frame) ----
      * The live chart is re-centred on the visitor (|u| ≤ 0.3), so the hyperboloid
      * coordinates shown are this.p itself: they stay O(1) at any travelled
@@ -819,10 +948,19 @@ export class HyperbolicWorld implements World {
         { label: '范数校验', value: `−x₀² + x₁² + x₂² + x₃² = ${normCheck.toFixed(6).replace('-', '−')}（应为 −1）`, mono: true },
         { label: '庞加莱球', value: `u = (${f3(ball)})  |u| = ${br.toFixed(4)}（实时图表以视点为原点，共形压缩后 |u| = tanh(d/2)）`, mono: true },
         { label: '共形因子', value: `λ(u) = 2/(1 − |u|²) = ${lambda.toFixed(3)}（球内 1 m 图表长度 = ${lambda.toFixed(3)} m 双曲长度）`, mono: true },
+        { label: '测地圆周长', value: `以出发点为圆心、半径 r = ${dStart.toFixed(3)} 的测地圆周长 = 2π·sinh r = ${(2 * Math.PI * Math.sinh(dStart)).toFixed(3)} m，同半径欧氏圆只有 ${(2 * Math.PI * dStart).toFixed(3)} m（比值 ×${(Math.sinh(dStart) / Math.max(dStart, 1e-9)).toFixed(2)}）——走远后周长按指数增长` },
         { label: '参照尺', value: `内在 1.000 m 的尺在当前图表中长 ${(1 / lambda).toFixed(3)} m（图表长度 = 内在长度 / λ；越靠球边界显示越短，真实长度始终是 1.000 m）` },
         ...(beamInfo ? [beamInfo] : []),
         { label: '切向量', value: `v̂ = (${f3(forward)})`, mono: true },
         { label: '距出发点', value: `d₀ = ${dStart.toFixed(3)} 双曲单位（R = 1；欧氏对照：同样步数在 E³ 中仍是 ${dStart.toFixed(3)} m）` },
+        (() => {
+          const m = this.midInfo();
+          if (!m) return { label: '等距点', value: '—' };
+          return {
+            label: '测地回声（碑·壹 ↔ 碑·贰 测地中点）',
+            value: `距碑·壹 ${m.d1.toFixed(3)} · 距碑·贰 ${m.d2.toFixed(3)} · 距测地中点 ${m.dMid.toFixed(3)}。两侧距离差 ≤ 0.08 且距中点 ≤ 0.40 时按 E 锚定；球图上的正中点不是真实中点，跟随准星下方的回声仪与世界中的微光`,
+          };
+        })(),
         { label: '测地线', value: `过观察点、沿 v̂ 的测地线 γ(s) = cosh(s)·p + sinh(s)·v̂` },
         { label: '晶格', value: `{4,3,5} 蜂窝 · 顶点 ${this.stats.vertices} · 棱 ${this.stats.edges} · 棱长 ${this.stats.edgeLength.toFixed(4)} · 每顶点 12 棱 · 球半径截断 |u| ≤ ${this.stats.cutoff}` },
         { label: '起点', value: `位于一个立方体的体心，到最近顶点 ${this.startToVertex.toFixed(3)}` },
@@ -833,7 +971,7 @@ export class HyperbolicWorld implements World {
       ],
       target: targetInfo,
     };
-    return { observation, prompt: null, survey: this.survey?.display };
+    return { observation, prompt: null, survey: this.survey?.display, resonance };
   }
 
   /**
